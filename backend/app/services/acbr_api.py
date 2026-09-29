@@ -1625,18 +1625,67 @@ class ACBrAPIService:
             body = {"raw": r.text}
         return False, {"status_code": r.status_code, **body}
 
-    async def consultar_documento(self, documento_id: str, modelo: int = 65) -> Tuple[bool, Dict[str, Any]]:
-        """Consulta os dados de um DFe na ACBr (GET /nfce/{id} ou /nfe/{id}). Recebe o id interno ACBr (nfc_xxx/nfe_xxx)."""
+    async def consultar_documento(
+        self,
+        documento_id: str,
+        modelo: int = 65,
+        cnpj: Optional[str] = None,
+        ambiente: Optional[str] = None,
+    ) -> Tuple[bool, Dict[str, Any]]:
+        """Consulta os dados de um DFe na ACBr.
+
+        Formatos aceitos em `documento_id`:
+        - id interno ACBr (`nfe_xxx` / `nfc_xxx`): consulta direta `GET /nfe/{id}`.
+        - chave de acesso SEFAZ (44 dígitos): usa `GET /nfe?cpf_cnpj&chave&ambiente`
+          pra descobrir o id ACBr, depois consulta.
+        - UUID de `referencia` idempotente: usa `GET /nfe?cpf_cnpj&referencia&ambiente`.
+
+        Nos 2 últimos casos, faz também `POST /nfe/{id}/sincronizar` — a doc oficial
+        recomenda pra "casos de erros de transmissão com a SEFAZ, como instabilidades
+        e timeouts" (bug Elma s1 nº14 2026-09-29). Requer `cnpj` pros paths de busca;
+        se não vier, cai no comportamento antigo (consulta direta por id).
+        """
         try:
             token = await self._get_access_token()
         except Exception as e:
             return False, {"erro": f"Falha de autenticação ACBr: {e}"}
         recurso = "nfce" if modelo == 65 else "nfe"
-        url = f"{self.base_url}/{recurso}/{documento_id}"
         headers = {"Authorization": f"Bearer {token}"}
+        amb = ambiente or self.env or "producao"
+
+        # Descobrir se documento_id é chave/referencia/id interno
+        so_digitos = documento_id.strip()
+        eh_chave = so_digitos.isdigit() and len(so_digitos) == 44
+        eh_referencia = "-" in so_digitos and not so_digitos.startswith(("nfe_", "nfc_"))
+        eh_id_acbr = so_digitos.startswith(("nfe_", "nfc_"))
+
+        id_para_consultar = documento_id
         try:
             async with httpx.AsyncClient() as client:
-                r = await client.get(url, headers=headers, timeout=10.0)
+                # Se recebemos chave/referencia + cnpj, resolve pro id interno primeiro
+                if cnpj and (eh_chave or eh_referencia) and not eh_id_acbr:
+                    params = {"cpf_cnpj": cnpj, "ambiente": amb, "$top": 5}
+                    params["chave" if eh_chave else "referencia"] = documento_id
+                    r = await client.get(f"{self.base_url}/{recurso}", params=params, headers=headers, timeout=10.0)
+                    if r.status_code == 200:
+                        listagem = r.json()
+                        docs = listagem.get("data", []) if isinstance(listagem, dict) else []
+                        # Preferir o autorizado; senão o primeiro
+                        autorizado = next((d for d in docs if d.get("status") in ("autorizado", "autorizada")), None)
+                        escolhido = autorizado or (docs[0] if docs else None)
+                        if escolhido and escolhido.get("id"):
+                            id_para_consultar = escolhido["id"]
+                            # Força sync com SEFAZ — resolve status stale pós-timeout
+                            try:
+                                await client.post(
+                                    f"{self.base_url}/{recurso}/{id_para_consultar}/sincronizar",
+                                    headers=headers, timeout=15.0,
+                                )
+                            except Exception:
+                                pass  # sync é bônus, não bloqueia consulta
+
+                # Consulta final por id
+                r = await client.get(f"{self.base_url}/{recurso}/{id_para_consultar}", headers=headers, timeout=10.0)
         except Exception as e:
             return False, {"erro": str(e)}
         try:

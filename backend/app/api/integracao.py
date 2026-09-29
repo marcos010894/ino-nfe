@@ -631,13 +631,25 @@ async def consultar_nota_integracao(
         )
 
     modelo_int = _resolver_modelo_para_consulta(nota)
+    empresa = session.get(Empresa, nota.empresa_id) if nota.empresa_id else None
     acbr = ACBrAPIService()
-    ok, resposta = await acbr.consultar_documento(identificador, modelo=modelo_int)
+    # Passa cnpj pra ativar o fallback "busca por chave/referencia + sincroniza"
+    # do consultar_documento (fecha o caso Elma s1 nº14: timeout guardou UUID,
+    # consulta por id falha 404, mas busca por referencia resolve o id real e
+    # sincroniza status com SEFAZ).
+    ok, resposta = await acbr.consultar_documento(
+        identificador, modelo=modelo_int, cnpj=(empresa.cnpj if empresa else None),
+    )
 
     # Sem dado útil da ACBr → mantém pendente_consulta pra próxima tentativa.
     # NÃO devolve 502 pra não travar o InnoSystem em polling agressivo.
     if not ok or _eh_timeout_acbr(resposta):
         return _nota_para_response(nota)
+
+    # Se consultar_documento resolveu o id real via busca, atualiza acbr_id
+    # da nota — próximas consultas vão direto pelo id (sem re-listar).
+    if resposta.get("id") and resposta["id"] != nota.acbr_id:
+        nota.acbr_id = resposta["id"]
 
     acbr_status = str(resposta.get("status") or "").lower()
     aut = resposta.get("autorizacao") or {}
