@@ -525,14 +525,26 @@ async def reenviar_nota_via_integracao(
         nota.pdf_url = f"/empresas/{empresa.id}/notas/{nota.id}/pdf"
         nota.xml_url = f"/empresas/{empresa.id}/notas/{nota.id}/xml"
     elif status == "processando":
+        # Não salvar UUID `referencia` em `chave_acesso` — é UUID interno, não
+        # indexado via GET no ACBr (bug Elma s1 nº14 2026-09-29 causou 404 loop
+        # no polling enquanto SEFAZ tinha a nota autorizada).
         nota.acbr_id = resposta.get("id")
-        nota.chave_acesso = (
-            resposta.get("chave") or resposta.get("chaveAcesso") or payload_acbr.get("referencia")
-        )
+        nota.chave_acesso = resposta.get("chave") or resposta.get("chaveAcesso")
         # Timeout/erro comm com ACBr: SEFAZ pode ter recebido ou não. Marca
         # pendente_consulta e trava a fila até `POST /notas/{id}/consultar` resolver.
+        # Anota a referência idempotente pro operador: se ACBr perdeu o registro
+        # mas SEFAZ autorizou, reenviar mesmo payload com cNF+dhEmi originais
+        # devolve cStat 204 + protocolo original.
         if _eh_timeout_acbr(resposta):
             nota.status = "pendente_consulta"
+            resposta = {
+                **resposta,
+                "motivo_status": (
+                    f"Timeout na comunicação com ACBr. Status SEFAZ incerto — "
+                    f"referência idempotente: {payload_acbr.get('referencia')}"
+                ),
+            }
+            nota.resposta_integradora = json.dumps(resposta)
         nota.pdf_url = f"/empresas/{empresa.id}/notas/{nota.id}/pdf"
         nota.xml_url = f"/empresas/{empresa.id}/notas/{nota.id}/xml"
     else:

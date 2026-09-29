@@ -285,15 +285,30 @@ async def criar_e_transmitir_nota(
         nova_nota.pdf_url = f"http://localhost:8000/empresas/{empresa_id}/notas/{nova_nota.id}/pdf"
         nova_nota.xml_url = f"http://localhost:8000/empresas/{empresa_id}/notas/{nova_nota.id}/xml"
     elif status == "processando":
-        # Se for NF-e processando, guardamos o id da ACBr + chave temporária se vier ou a referência
+        # Guardamos APENAS chave real (44 dígitos SEFAZ). Nunca salvar o UUID
+        # `payload.referencia` em `chave_acesso` — é UUID interno, não indexado
+        # via GET no ACBr, causa loop de 404 no polling (bug Elma s1 nº14 2026-09-29:
+        # ACBr timeoutou, salvamos UUID como chave, polling ficou consultando UUID
+        # e recebendo 404 enquanto SEFAZ tinha a nota autorizada).
         nova_nota.acbr_id = resposta.get("id")
-        nova_nota.chave_acesso = resposta.get("chave") or resposta.get("chaveAcesso") or payload.get("referencia")
+        nova_nota.chave_acesso = resposta.get("chave") or resposta.get("chaveAcesso")
         nova_nota.numero = resposta.get("numero") or resposta.get("numeroNota") or proximo_numero
         nova_nota.serie = resposta.get("serie") or SERIE_PADRAO
-        # Timeout/erro comm ACBr: status real incerto. Marca pendente_consulta pra
-        # travar a fila até uma consulta explícita ao SEFAZ resolver o veredito.
+        # Timeout/erro comm ACBr: status real incerto. Marca pendente_consulta e
+        # anota o motivo com a `referencia` (o consulta path faz fallback pra ela
+        # via payload_enviado.referencia). Recuperação manual se ACBr perder o
+        # registro: reenviar mesmo payload com cNF+dhEmi originais → SEFAZ devolve
+        # cStat 204 (Duplicidade) + protocolo original.
         if _eh_timeout_acbr(resposta):
             nova_nota.status = "pendente_consulta"
+            resposta = {
+                **resposta,
+                "motivo_status": (
+                    f"Timeout na comunicação com ACBr. Status SEFAZ incerto — "
+                    f"referência idempotente: {payload.get('referencia')}"
+                ),
+            }
+            nova_nota.resposta_integradora = json.dumps(resposta)
 
         # PDFs/XMLs proxies temporários
         nova_nota.pdf_url = f"http://localhost:8000/empresas/{empresa_id}/notas/{nova_nota.id}/pdf"
@@ -494,14 +509,21 @@ async def reenviar_nota_rejeitada(
         nota.pdf_url = f"http://localhost:8000/empresas/{empresa_id}/notas/{nota.id}/pdf"
         nota.xml_url = f"http://localhost:8000/empresas/{empresa_id}/notas/{nota.id}/xml"
     elif status == "processando":
+        # Não salvar UUID `referencia` em `chave_acesso` (ver comment em POST /notas).
         nota.acbr_id = resposta.get("id")
-        nota.chave_acesso = (
-            resposta.get("chave") or resposta.get("chaveAcesso") or payload.get("referencia")
-        )
+        nota.chave_acesso = resposta.get("chave") or resposta.get("chaveAcesso")
         # Timeout/erro comm ACBr: SEFAZ pode ter recebido esse reenvio ou não.
         # Marca pendente_consulta pra ativar o fluxo de consulta por chave.
         if _eh_timeout_acbr(resposta):
             nota.status = "pendente_consulta"
+            resposta = {
+                **resposta,
+                "motivo_status": (
+                    f"Timeout na comunicação com ACBr. Status SEFAZ incerto — "
+                    f"referência idempotente: {payload.get('referencia')}"
+                ),
+            }
+            nota.resposta_integradora = json.dumps(resposta)
         nota.pdf_url = f"http://localhost:8000/empresas/{empresa_id}/notas/{nota.id}/pdf"
         nota.xml_url = f"http://localhost:8000/empresas/{empresa_id}/notas/{nota.id}/xml"
     else:
@@ -697,11 +719,20 @@ async def emitir_devolucao(
         nova_nota.pdf_url = f"/empresas/{empresa_id}/notas/{nova_nota.id}/pdf"
         nova_nota.xml_url = f"/empresas/{empresa_id}/notas/{nova_nota.id}/xml"
     elif status == "processando":
+        # Não salvar UUID `referencia` em `chave_acesso` (ver comment em POST /notas).
         nova_nota.acbr_id = resposta.get("id")
-        nova_nota.chave_acesso = resposta.get("chave") or resposta.get("chaveAcesso") or payload.get("referencia")
+        nova_nota.chave_acesso = resposta.get("chave") or resposta.get("chaveAcesso")
         # Timeout na devolução: mesmo tratamento — pendente_consulta trava a fila.
         if _eh_timeout_acbr(resposta):
             nova_nota.status = "pendente_consulta"
+            resposta = {
+                **resposta,
+                "motivo_status": (
+                    f"Timeout na comunicação com ACBr. Status SEFAZ incerto — "
+                    f"referência idempotente: {payload.get('referencia')}"
+                ),
+            }
+            nova_nota.resposta_integradora = json.dumps(resposta)
         nova_nota.pdf_url = f"/empresas/{empresa_id}/notas/{nova_nota.id}/pdf"
         nova_nota.xml_url = f"/empresas/{empresa_id}/notas/{nova_nota.id}/xml"
     else:
