@@ -842,25 +842,22 @@ export default function CentralDocumentos() {
           </select>
         </div>
 
-        {/* Exportar lote — pastel azul, badge "NEW prévia" (V3.3 preview) */}
+        {/* Exportar lote (V3.3 preview) */}
         <button
           onClick={abrirPreviewExport}
-          className="relative bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 font-bold px-5 py-3 rounded-lg text-sm flex items-center gap-2 flex-shrink-0 transition-colors"
+          className="bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 font-bold px-5 py-3 rounded-lg text-sm flex items-center gap-2 flex-shrink-0 transition-colors"
         >
           <Download size={16} />
           Exportar lote
           <span className="ml-1 text-[10px] font-extrabold bg-white/70 border border-blue-200 text-blue-800 rounded px-1.5 py-0.5">
             NF-e + NFC-e
           </span>
-          <span className="absolute -top-2 -right-2 text-[9px] font-extrabold bg-orange-500 text-white rounded px-1.5 py-0.5 shadow">
-            NEW prévia
-          </span>
         </button>
 
-        {/* Exportar mês anterior — pastel verde, badge "NEW" (V3.1) */}
+        {/* Exportar mês anterior (V3.1) */}
         <button
           onClick={exportarMesAnterior}
-          className="relative bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 font-bold px-5 py-3 rounded-lg text-sm flex items-center gap-2 flex-shrink-0 transition-colors"
+          className="bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 font-bold px-5 py-3 rounded-lg text-sm flex items-center gap-2 flex-shrink-0 transition-colors"
           title="Fecha o mês passado inteiro (V3.1)"
         >
           <CalendarDays size={16} />
@@ -868,33 +865,24 @@ export default function CentralDocumentos() {
           <span className="ml-1 text-[10px] font-extrabold bg-white/70 border border-emerald-200 text-emerald-800 rounded px-1.5 py-0.5">
             p/ contador
           </span>
-          <span className="absolute -top-2 -right-2 text-[9px] font-extrabold bg-orange-500 text-white rounded px-1.5 py-0.5 shadow">
-            NEW
-          </span>
         </button>
 
         {/* Enviar ao contador — ícone (dispara e-mail direto) */}
         <button
           onClick={abrirEnviarContador}
-          className="relative bg-card border border-line hover:bg-line-soft text-ink-soft p-3 rounded-lg flex items-center shadow-sm flex-shrink-0"
+          className="bg-card border border-line hover:bg-line-soft text-ink-soft p-3 rounded-lg flex items-center shadow-sm flex-shrink-0"
           title="Enviar XMLs + relatório pro contador por e-mail"
         >
           <Send size={18} />
-          <span className="absolute -top-2 -right-2 text-[9px] font-extrabold bg-orange-500 text-white rounded px-1.5 py-0.5 shadow">
-            NEW
-          </span>
         </button>
 
         {/* Engrenagem — dados do contador (V3.6) */}
         <button
           onClick={abrirConfigContador}
-          className="relative bg-card border border-line hover:bg-line-soft text-ink-soft p-3 rounded-lg flex items-center shadow-sm flex-shrink-0"
+          className="bg-card border border-line hover:bg-line-soft text-ink-soft p-3 rounded-lg flex items-center shadow-sm flex-shrink-0"
           title="Dados do contador"
         >
           <Settings size={18} />
-          <span className="absolute -top-2 -right-2 text-[9px] font-extrabold bg-orange-500 text-white rounded px-1.5 py-0.5 shadow">
-            NEW
-          </span>
         </button>
       </div>
 
@@ -1721,9 +1709,8 @@ export default function CentralDocumentos() {
           <div className="bg-card border border-line rounded-xl shadow-lg max-w-2xl w-full p-6 flex flex-col gap-4 animate-in fade-in-50 zoom-in-95 duration-150 max-h-[92vh] overflow-y-auto">
             <div className="flex items-start justify-between">
               <div>
-                <h3 className="text-lg font-extrabold text-ink flex items-center gap-2">
+                <h3 className="text-lg font-extrabold text-ink">
                   Dados do contador
-                  <span className="text-[10px] bg-i9-tint text-i9-dark px-2 py-0.5 rounded-full font-extrabold uppercase">NEW</span>
                 </h3>
                 <p className="text-xs text-muted mt-1">Usados no botão "Enviar ao contador". Preenche uma vez só.</p>
               </div>
