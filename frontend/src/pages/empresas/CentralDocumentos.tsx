@@ -898,30 +898,34 @@ export default function CentralDocumentos() {
         </button>
       </div>
 
-      {/* v3 — Banner de alertas ("N itens precisam de atenção") */}
+      {/* v3 — Banner de alertas: 1 item → o próprio label vira o texto do banner; N itens → contador + chips */}
       {alertas && alertas.itens.length > 0 && (
         <div className="bg-warn-tint/60 border border-warn/40 rounded-DEFAULT shadow-sm px-4 py-3 flex flex-col md:flex-row items-start md:items-center gap-3">
           <div className="flex items-center gap-2 text-warn font-extrabold text-sm flex-shrink-0">
             <AlertCircle size={16} />
-            {alertas.total} {alertas.total === 1 ? 'item precisa' : 'itens precisam'} de atenção
+            {alertas.itens.length === 1
+              ? alertas.itens[0].label
+              : `${alertas.total} itens precisam de atenção`}
           </div>
-          <div className="flex flex-wrap gap-2">
-            {alertas.itens.map((a, i) => {
-              const dot =
-                a.severidade === 'erro' ? 'bg-warn'
-                  : a.severidade === 'warn' ? 'bg-amber-500'
-                  : 'bg-slate-400';
-              return (
-                <span
-                  key={i}
-                  className="inline-flex items-center gap-1.5 bg-card border border-line rounded-full px-3 py-1 text-xs font-semibold text-ink-soft"
-                >
-                  <span className={`w-2 h-2 rounded-full ${dot}`} />
-                  {a.label}
-                </span>
-              );
-            })}
-          </div>
+          {alertas.itens.length > 1 && (
+            <div className="flex flex-wrap gap-2">
+              {alertas.itens.map((a, i) => {
+                const dot =
+                  a.severidade === 'erro' ? 'bg-warn'
+                    : a.severidade === 'warn' ? 'bg-amber-500'
+                    : 'bg-slate-400';
+                return (
+                  <span
+                    key={i}
+                    className="inline-flex items-center gap-1.5 bg-card border border-line rounded-full px-3 py-1 text-xs font-semibold text-ink-soft"
+                  >
+                    <span className={`w-2 h-2 rounded-full ${dot}`} />
+                    {a.label}
+                  </span>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

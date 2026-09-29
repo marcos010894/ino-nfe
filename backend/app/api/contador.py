@@ -269,29 +269,10 @@ def obter_alertas(
         )
     ).all()
 
-    # Numeração sem uso — heurística: MAX(numero) por (modelo,serie) menos qtd de notas
-    # cria a "quantidade em falta" que poderia virar inutilização. Deixa cru — o
-    # dono clica pra ver detalhe (V3 já tem tela de inutilizadas).
-    faltas: dict[tuple[int, int], int] = {}
-    todas = session.exec(
-        select(Nota).where(
-            Nota.empresa_id == empresa_id,
-            Nota.numero.is_not(None),  # type: ignore[union-attr]
-        )
-    ).all()
-    por_grupo: dict[tuple[str, int], list[int]] = {}
-    for n in todas:
-        if n.numero is None:
-            continue
-        chave = (n.modelo or "65", n.serie or 1)
-        por_grupo.setdefault(chave, []).append(n.numero)
-    for (modelo, serie), nums in por_grupo.items():
-        max_num = max(nums)
-        usados = {x for x in nums}
-        faltando = [x for x in range(1, max_num + 1) if x not in usados]
-        if faltando:
-            faltas[(int(modelo) if modelo.isdigit() else 65, serie)] = len(faltando)
-    qtd_faltas_total = sum(faltas.values())
+    # Heurística de "números sem uso" (gap MAX(numero) - notas emitidas) foi
+    # removida em 2026-09-29 — dava falso positivo em séries que começam em N
+    # (migração de outro ERP) e confundia o dono. A tela de Inutilizadas já
+    # cobre isso quando faz sentido.
 
     alertas: list[dict] = []
     if rejeitadas:
@@ -307,13 +288,6 @@ def obter_alertas(
             "severidade": "warn",
             "count": len(aguardando),
             "label": f"{len(aguardando)} nota{'s' if len(aguardando) != 1 else ''} aguardando resposta da SEFAZ",
-        })
-    if qtd_faltas_total:
-        alertas.append({
-            "tipo": "inutilizar",
-            "severidade": "info",
-            "count": qtd_faltas_total,
-            "label": f"{qtd_faltas_total} número{'s' if qtd_faltas_total != 1 else ''} sem uso para inutilizar",
         })
 
     # Certificado vencendo
