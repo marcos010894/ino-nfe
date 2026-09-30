@@ -137,7 +137,16 @@ class ACBrAPIService:
 
         # Campos obrigatórios pela ACBr — precisam existir sempre
         email = empresa.contato_email or f"sem-email-{cnpj_limpo}@innofiscal.local"
-        codigo_municipio = empresa.codigo_municipio or "3550308"  # fallback São Paulo
+        # codigo_municipio precisa ser da UF do emitente — fallback silencioso pra
+        # SP capital gerava cStat 271 na 1ª emissão de qualquer empresa fora de SP
+        # (bug Denise Semijoias MG 2026-09-29). Falha loud é melhor que payload fake.
+        if not empresa.codigo_municipio:
+            raise ValueError(
+                "Empresa sem 'codigo_municipio' (IBGE): preencha o cadastro antes de "
+                "sincronizar com o ACBr — a SEFAZ rejeita NF-e/NFC-e com cStat 271 "
+                "se o município não bater com a UF do emitente."
+            )
+        codigo_municipio = empresa.codigo_municipio
 
         payload = {
             "cpf_cnpj": cnpj_limpo,
@@ -794,11 +803,15 @@ class ACBrAPIService:
                 crt = 3
 
         # Código IBGE do município do emitente. DEVE ser da mesma UF, senão a SEFAZ
-        # rejeita com "Código Município do Fato Gerador: difere da UF do emitente".
-        cod_mun_uf = (
-            getattr(empresa, "codigo_municipio", None)
-            or "3550308"  # fallback SP capital (só quando empresa não configurou)
-        )
+        # rejeita com "Código Município do Fato Gerador: difere da UF do emitente"
+        # (cStat 271). Falha loud é melhor que payload fake — bug Denise MG 2026-09-29.
+        cod_mun_uf = getattr(empresa, "codigo_municipio", None)
+        if not cod_mun_uf:
+            raise ValueError(
+                f"Empresa {empresa.razao_social} (id={empresa.id}) sem "
+                "'codigo_municipio' (IBGE). Preencha o cadastro antes de emitir — "
+                "SEFAZ rejeita com cStat 271 (município diverge da UF)."
+            )
         uf_emit = (empresa.uf or "SP").upper()
         uf_codes = {
             "AC": 12, "AL": 27, "AM": 13, "AP": 16, "BA": 29, "CE": 23, "DF": 53, "ES": 32, "GO": 52,
@@ -1214,7 +1227,13 @@ class ACBrAPIService:
             if "Normal" in empresa.regime_tributario:
                 crt = 3
 
-        cod_mun_uf = getattr(empresa, "codigo_municipio", None) or "3550308"
+        cod_mun_uf = getattr(empresa, "codigo_municipio", None)
+        if not cod_mun_uf:
+            raise ValueError(
+                f"Empresa {empresa.razao_social} (id={empresa.id}) sem "
+                "'codigo_municipio' (IBGE). Preencha o cadastro antes de emitir — "
+                "SEFAZ rejeita com cStat 271 (município diverge da UF)."
+            )
         uf_emit = (empresa.uf or "SP").upper()
         uf_codes = {
             "AC": 12, "AL": 27, "AM": 13, "AP": 16, "BA": 29, "CE": 23, "DF": 53, "ES": 32, "GO": 52,
