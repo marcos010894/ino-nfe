@@ -1,15 +1,63 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import { ArrowLeft, Save, UploadCloud, Loader2, Zap, RefreshCw, Hash } from 'lucide-react';
+import {
+  ArrowLeft, Save, UploadCloud, Loader2, Zap, RefreshCw, Hash,
+  Eye, EyeOff, Copy, Check,
+} from 'lucide-react';
 
 import api from '../../lib/api';
 import { formatCNPJ, formatCEP, unformat } from '../../lib/formatters';
+
+// Backend serializa datetime UTC sem 'Z'; anexamos pra JS interpretar direito.
+const parseUTC = (iso: string) =>
+  new Date(/[Zz]$|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : iso + 'Z');
+
+const isoToDateInput = (iso?: string | null) => {
+  if (!iso) return '';
+  const d = parseUTC(iso);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const fmtDataInputBR = (iso?: string | null) => {
+  if (!iso) return '';
+  return parseUTC(iso).toLocaleDateString('pt-BR');
+};
+
+// Toggle Liberada/Bloqueada — visual estilo protótipo.
+const SwitchLiberada = ({ liberada, onChange }: { liberada: boolean; onChange: (v: boolean) => void }) => (
+  <button
+    type="button"
+    onClick={() => onChange(!liberada)}
+    className={`inline-flex items-center gap-2 select-none`}
+    aria-pressed={liberada}
+  >
+    <span
+      className={`inline-block w-9 h-5 rounded-full transition-colors ${liberada ? 'bg-emerald-500' : 'bg-neutral-400'} relative`}
+    >
+      <span
+        className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform ${liberada ? 'translate-x-4' : ''}`}
+      />
+    </span>
+    <span className={`text-sm font-bold ${liberada ? 'text-emerald-600' : 'text-red-500'}`}>
+      {liberada ? 'Liberada' : 'Bloqueada'}
+    </span>
+  </button>
+);
 
 
 export default function EmpresaForm() {
   const { id } = useParams();
   const navigate = useNavigate();
   const isEditing = Boolean(id);
+
+  // Sabe se estamos operando como master (mostra bloco "Acesso do cliente" + Token)
+  const [meIsAdmin, setMeIsAdmin] = useState<boolean | null>(null);
+  useEffect(() => {
+    api.get('/auth/me').then(r => setMeIsAdmin(!!r.data?.is_admin)).catch(() => setMeIsAdmin(false));
+  }, []);
 
   const [formData, setFormData] = useState({
     razao_social: '',
@@ -32,10 +80,28 @@ export default function EmpresaForm() {
     // Migração de ERP: número inicial da série. Vazio = começa em 1.
     proximo_nnf_inicial_nfe: '' as string | number | null,
     proximo_nnf_inicial_nfce: '' as string | number | null,
+    // Novo (admin): metadado livre pra cruzar com o InnoSystem/ERP.
+    codigo_cliente_innosystem: '',
+    // Novo (admin): flag bloqueada da empresa (aparece como Situação "Liberada/Bloqueada")
+    bloqueada: false,
   });
+
+  // Bloco "Acesso do cliente" — só mostrado quando admin.
+  const [donoEmail, setDonoEmail] = useState('');
+  const [donoNome, setDonoNome] = useState('');
+  const [donoSenha, setDonoSenha] = useState('');
+  const [donoConfirma, setDonoConfirma] = useState('');
+  const [mostrarSenha, setMostrarSenha] = useState(false);
+  const [dataInicio, setDataInicio] = useState<string>(''); // yyyy-mm-dd
+  const [tokenIntegracao, setTokenIntegracao] = useState<string>('');
+  const [copiado, setCopiado] = useState(false);
 
   const [certFile, setCertFile] = useState<File | null>(null);
   const [certSenha, setCertSenha] = useState('');
+  const [certMetaExibido, setCertMetaExibido] = useState<{
+    vencimento?: string; emissor?: string; sujeito?: string;
+  } | null>(null);
+  const [certAtivo, setCertAtivo] = useState(false);
 
   const [loading, setLoading] = useState(isEditing);
   const [salvando, setSalvando] = useState(false);
@@ -66,7 +132,6 @@ export default function EmpresaForm() {
   useEffect(() => { recarregarProximos(); }, [isEditing, id]);
 
   // Inutilização de faixa de numeração (Etapa G do MVP).
-  // Só faz sentido em modo edição — precisa da empresa já criada.
   const [inutModelo, setInutModelo] = useState<'55' | '65'>('55');
   const [inutIni, setInutIni] = useState<string>('');
   const [inutFin, setInutFin] = useState<string>('');
@@ -74,28 +139,85 @@ export default function EmpresaForm() {
   const [inutLoading, setInutLoading] = useState(false);
   const [inutStatus, setInutStatus] = useState<string>('');
 
+  // Carrega dados existentes. Admin usa /admin/empresas/{id} (traz dono+token);
+  // cliente normal usa /empresas/ e faz find.
   useEffect(() => {
-    if (isEditing) {
-      api.get('/empresas/')
-        .then(res => {
+    if (!isEditing || meIsAdmin === null) return;
+
+    const carregar = async () => {
+      try {
+        if (meIsAdmin) {
+          const res = await api.get(`/admin/empresas/${id}`);
+          const emp = res.data;
+          setFormData(prev => ({
+            ...prev,
+            razao_social: emp.razao_social || '',
+            nome_fantasia: emp.nome_fantasia || '',
+            cnpj: formatCNPJ(emp.cnpj || ''),
+            inscricao_estadual: emp.inscricao_estadual || '',
+            cep: formatCEP(emp.cep || ''),
+            logradouro: emp.logradouro || '',
+            numero: emp.numero || '',
+            bairro: emp.bairro || '',
+            cidade: emp.cidade || '',
+            uf: emp.uf || '',
+            contato_telefone: emp.contato_telefone || '',
+            contato_email: emp.contato_email || '',
+            regime_tributario: emp.regime_tributario || 'Simples Nacional',
+            csc_id: emp.csc_id || '',
+            csc_token: '', // nunca vem do backend
+            serie_nfe: emp.serie_nfe ?? 1,
+            serie_nfce: emp.serie_nfce ?? 1,
+            proximo_nnf_inicial_nfe: emp.proximo_nnf_inicial_nfe ?? '',
+            proximo_nnf_inicial_nfce: emp.proximo_nnf_inicial_nfce ?? '',
+            codigo_cliente_innosystem: emp.codigo_cliente_innosystem || '',
+            bloqueada: !!emp.bloqueada,
+          }));
+          setDonoEmail(emp.dono?.email || '');
+          setDonoNome(emp.dono?.nome || '');
+          setTokenIntegracao(emp.dono?.token_integracao || '');
+          setDataInicio(isoToDateInput(emp.criado_em));
+          setCertAtivo(!!emp.tem_certificado);
+          setCertMetaExibido({
+            vencimento: emp.certificado_vencimento || undefined,
+            emissor: emp.certificado_emissor || undefined,
+            sujeito: emp.certificado_sujeito || undefined,
+          });
+        } else {
+          const res = await api.get('/empresas/');
           const emp = res.data.find((e: any) => e.id === Number(id));
-          if (emp) {
-            setFormData({
-              ...formData,
-              ...emp,
-              csc_token: '' // O token não vem do backend por segurança
-            });
-          } else {
-            navigate('/empresas');
-          }
-          setLoading(false);
-        })
-        .catch(() => {
-          setErro('Erro ao carregar empresa.');
-          setLoading(false);
-        });
+          if (!emp) { navigate('/empresas'); return; }
+          setFormData(prev => ({
+            ...prev,
+            ...emp,
+            cnpj: formatCNPJ(emp.cnpj || ''),
+            cep: formatCEP(emp.cep || ''),
+            csc_token: '',
+          }));
+          setCertAtivo(!!emp.has_certificado);
+          setCertMetaExibido({
+            vencimento: emp.certificado_vencimento || undefined,
+            emissor: emp.certificado_emissor || undefined,
+            sujeito: emp.certificado_sujeito || undefined,
+          });
+        }
+      } catch (err: any) {
+        setErro(err?.response?.data?.detail || 'Erro ao carregar empresa.');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    carregar();
+  }, [id, meIsAdmin]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // No modo "nova empresa" (não editing), data início pré-preenchida com hoje.
+  useEffect(() => {
+    if (!isEditing) {
+      const d = new Date();
+      setDataInicio(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
     }
-  }, [id, navigate]);
+  }, [isEditing]);
 
   const [buscandoCnpj, setBuscandoCnpj] = useState(false);
   const [buscandoCep, setBuscandoCep] = useState(false);
@@ -107,7 +229,6 @@ export default function EmpresaForm() {
   const handleCnpjChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = formatCNPJ(e.target.value);
     setFormData(prev => ({ ...prev, cnpj: val }));
-    
     if (val.length === 18 && !isEditing) {
       buscarCnpj(val);
     }
@@ -116,7 +237,6 @@ export default function EmpresaForm() {
   const handleCepChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = formatCEP(e.target.value);
     setFormData(prev => ({ ...prev, cep: val }));
-    
     if (val.length === 9) {
       buscarCep(val);
     }
@@ -125,7 +245,6 @@ export default function EmpresaForm() {
   const buscarCnpj = async (cnpjFormatado: string) => {
     const limpo = unformat(cnpjFormatado);
     if (limpo.length !== 14) return;
-    
     setBuscandoCnpj(true);
     try {
       const res = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${limpo}`);
@@ -140,7 +259,7 @@ export default function EmpresaForm() {
           numero: data.numero || prev.numero,
           bairro: data.bairro || prev.bairro,
           cidade: data.municipio || prev.cidade,
-          uf: data.uf || prev.uf
+          uf: data.uf || prev.uf,
         }));
       }
     } catch (err) {
@@ -153,7 +272,6 @@ export default function EmpresaForm() {
   const buscarCep = async (cepFormatado: string) => {
     const limpo = unformat(cepFormatado);
     if (limpo.length !== 8) return;
-    
     setBuscandoCep(true);
     try {
       const res = await fetch(`https://viacep.com.br/ws/${limpo}/json/`);
@@ -165,7 +283,7 @@ export default function EmpresaForm() {
             logradouro: data.logradouro || prev.logradouro,
             bairro: data.bairro || prev.bairro,
             cidade: data.localidade || prev.cidade,
-            uf: data.uf || prev.uf
+            uf: data.uf || prev.uf,
           }));
         }
       }
@@ -182,46 +300,100 @@ export default function EmpresaForm() {
     }
   };
 
+  const copiarToken = async () => {
+    if (!tokenIntegracao) return;
+    try {
+      await navigator.clipboard.writeText(tokenIntegracao);
+      setCopiado(true);
+      setTimeout(() => setCopiado(false), 1500);
+    } catch {
+      // fallback silencioso
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErro('');
-    setSalvando(true);
 
+    // Validação senha admin ao criar
+    if (meIsAdmin && !isEditing) {
+      if (!donoEmail) { setErro('Informe o e-mail do cliente.'); return; }
+      if (!donoSenha || donoSenha.length < 6) { setErro('Senha do cliente é obrigatória (mín. 6 caracteres).'); return; }
+      if (donoSenha !== donoConfirma) { setErro('Senha e confirmação não coincidem.'); return; }
+    }
+    if (meIsAdmin && isEditing && donoSenha) {
+      if (donoSenha.length < 6) { setErro('Senha nova deve ter no mínimo 6 caracteres.'); return; }
+      if (donoSenha !== donoConfirma) { setErro('Senha e confirmação não coincidem.'); return; }
+    }
+
+    setSalvando(true);
     try {
       let empresaId = id;
-      
-      // 1. Salvar Empresa (limpando máscaras)
-      const dataToSave = {
-        ...formData,
+
+      // Payload base — comum admin/cliente (limpo de máscaras)
+      const dataToSave: any = {
+        razao_social: formData.razao_social,
+        nome_fantasia: formData.nome_fantasia,
         cnpj: unformat(formData.cnpj),
-        cep: unformat(formData.cep),
-        // inputs type=number vêm como string do DOM — coagir pra int aqui.
+        inscricao_estadual: formData.inscricao_estadual || null,
+        cep: unformat(formData.cep) || null,
+        logradouro: formData.logradouro || null,
+        numero: formData.numero || null,
+        bairro: formData.bairro || null,
+        cidade: formData.cidade || null,
+        uf: formData.uf || null,
+        contato_telefone: formData.contato_telefone || null,
+        contato_email: formData.contato_email || null,
+        regime_tributario: formData.regime_tributario,
+        csc_id: formData.csc_id || null,
+        // csc_token: só envia se preenchido (backend trata "não alterar" quando vazio)
         serie_nfe: Number(formData.serie_nfe) || 1,
         serie_nfce: Number(formData.serie_nfce) || 1,
-        // Nullable: string vazia vira null (não enviar 0).
         proximo_nnf_inicial_nfe: formData.proximo_nnf_inicial_nfe ? Number(formData.proximo_nnf_inicial_nfe) : null,
         proximo_nnf_inicial_nfce: formData.proximo_nnf_inicial_nfce ? Number(formData.proximo_nnf_inicial_nfce) : null,
       };
+      if (formData.csc_token) dataToSave.csc_token = formData.csc_token;
 
-      if (isEditing) {
-        await api.put(`/empresas/${id}`, dataToSave);
-      } else {
-        const res = await api.post('/empresas/', dataToSave);
-        empresaId = res.data.id;
+      // Extras só do admin
+      if (meIsAdmin) {
+        dataToSave.codigo_cliente_innosystem = formData.codigo_cliente_innosystem || null;
+        dataToSave.bloqueada = !!formData.bloqueada;
+        if (isEditing) {
+          if (donoEmail) dataToSave.dono_email = donoEmail;
+          if (donoNome) dataToSave.dono_nome = donoNome;
+          if (donoSenha) dataToSave.dono_senha = donoSenha;
+        } else {
+          dataToSave.dono_email = donoEmail;
+          dataToSave.dono_senha = donoSenha;
+          if (donoNome) dataToSave.dono_nome = donoNome;
+        }
       }
 
-      // 2. Upload Certificado (se selecionado)
+      // Escolhe rota admin vs cliente
+      const rotaBase = meIsAdmin ? '/admin/empresas' : '/empresas/';
+      if (isEditing) {
+        const url = meIsAdmin ? `${rotaBase}/${id}` : `${rotaBase}${id}`;
+        await api.put(url, dataToSave);
+      } else {
+        const res = await api.post(rotaBase, dataToSave);
+        empresaId = res.data.id;
+        // Admin: capturar token gerado do dono novo pro cliente já ver
+        if (meIsAdmin && res.data?.dono?.token_integracao) {
+          setTokenIntegracao(res.data.dono.token_integracao);
+        }
+      }
+
+      // Upload cert (mesma rota — já tem admin bypass)
       if (certFile && certSenha && empresaId) {
         const formDataUpload = new FormData();
         formDataUpload.append('file', certFile);
         formDataUpload.append('senha', certSenha);
-        
         await api.post(`/empresas/${empresaId}/certificado`, formDataUpload, {
-          headers: { 'Content-Type': 'multipart/form-data' }
+          headers: { 'Content-Type': 'multipart/form-data' },
         });
       }
 
-      navigate('/empresas');
+      navigate(meIsAdmin ? '/admin/empresas' : '/empresas');
     } catch (err: any) {
       if (err.response?.data?.detail) {
         if (Array.isArray(err.response.data.detail)) {
@@ -252,7 +424,6 @@ export default function EmpresaForm() {
       setInutStatus('Justificativa precisa ter no mínimo 15 caracteres.');
       return;
     }
-    // SEFAZ limita 999 números por lote — se a faixa for maior, chunk em vários lotes.
     const CHUNK = 999;
     const total = fin - ini + 1;
     const lotes: Array<[number, number]> = [];
@@ -265,7 +436,6 @@ export default function EmpresaForm() {
       );
       if (!ok) return;
     }
-
     setInutLoading(true);
     setInutStatus('');
     let sucesso = 0;
@@ -302,15 +472,8 @@ export default function EmpresaForm() {
     setAcbrStatusMsg('');
     try {
       const res = await api.post(`/empresas/${id}/sincronizar-acbr`);
-      setFormData(prev => ({
-        ...prev,
-        ...res.data
-      }));
       setAcbrStatusMsg(res.data.acbr_ultimo_status || 'Sincronizado com sucesso com ACBr!');
     } catch (err: any) {
-      // Backend propaga rejeição da ACBr como 400 detail — mostra a mensagem
-      // real (ex: "certificado possui CPF/CNPJ diferente da empresa") em vez
-      // de "Erro ao comunicar" genérico que esconde a causa.
       const detail = err?.response?.data?.detail;
       setAcbrStatusMsg(
         typeof detail === 'string'
@@ -324,18 +487,21 @@ export default function EmpresaForm() {
     }
   };
 
-  if (loading) return <div className="p-8 text-center text-muted font-bold">Carregando...</div>;
+  if (loading || meIsAdmin === null) return <div className="p-8 text-center text-muted font-bold">Carregando...</div>;
+
+  const tituloTopo = isEditing
+    ? `${formData.nome_fantasia || formData.razao_social || 'Empresa'} · #${id}`
+    : 'Nova Empresa';
+  const voltarPara = meIsAdmin ? '/admin/empresas' : '/empresas';
 
   return (
     <div>
       <div className="flex items-center gap-4 mb-6">
-        <Link to="/empresas" className="text-muted hover:text-ink transition-colors">
+        <Link to={voltarPara} className="text-muted hover:text-ink transition-colors">
           <ArrowLeft size={20} />
         </Link>
         <div className="flex-1 flex items-center justify-between">
-          <h1 className="text-2xl font-extrabold tracking-tight">
-            {isEditing ? 'Editar Empresa & Certificado' : 'Nova Empresa'}
-          </h1>
+          <h1 className="text-2xl font-extrabold tracking-tight uppercase">{tituloTopo}</h1>
           {isEditing && (
             <div className="flex items-center gap-2">
               <button
@@ -347,7 +513,7 @@ export default function EmpresaForm() {
                 {sincronizandoAcbr ? <Loader2 size={16} className="animate-spin" /> : <Zap size={16} />}
                 Testar & Sincronizar ACBr
               </button>
-              <Link 
+              <Link
                 to={`/empresas/${id}/regras`}
                 className="bg-line-soft border border-line text-ink font-bold px-4 py-2 rounded-lg text-sm hover:bg-i9-tint hover:border-i9 hover:text-i9 transition-colors"
               >
@@ -357,7 +523,6 @@ export default function EmpresaForm() {
           )}
         </div>
       </div>
-
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-6">
         {erro && (
@@ -379,11 +544,10 @@ export default function EmpresaForm() {
           );
         })()}
 
-
-        {/* Bloco: Dados Gerais */}
+        {/* Bloco: Dados Gerais (+ Acesso do cliente quando admin) */}
         <div className="bg-card border border-line rounded-DEFAULT shadow p-6">
           <h2 className="text-sm font-bold text-i9 uppercase tracking-wider mb-4 border-b border-line pb-2">Dados Gerais</h2>
-          
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="flex flex-col gap-1.5">
               <label className="text-xs font-bold text-muted uppercase">Razão Social *</label>
@@ -405,6 +569,108 @@ export default function EmpresaForm() {
               <input name="inscricao_estadual" value={formData.inscricao_estadual} onChange={handleChange} className="bg-field border border-line rounded-lg px-3 py-2 text-sm focus:border-i9 focus:ring-1 focus:ring-i9 outline-none" />
             </div>
           </div>
+
+          {/* Sub-bloco: Acesso do cliente (admin only) */}
+          {meIsAdmin && (
+            <div className="mt-6 pt-4 border-t border-dashed border-line">
+              <div className="text-sm font-bold text-ink mb-3 flex items-center gap-2">
+                Acesso do cliente
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-400 text-black font-extrabold tracking-wide">NOVO</span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-bold text-muted uppercase">E-mail *</label>
+                  <input
+                    type="email"
+                    value={donoEmail}
+                    onChange={(e) => setDonoEmail(e.target.value)}
+                    required
+                    autoComplete="off"
+                    placeholder="cliente@loja.com.br"
+                    className="bg-field border border-line rounded-lg px-3 py-2 text-sm focus:border-i9 focus:ring-1 focus:ring-i9 outline-none"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-bold text-muted uppercase">
+                    Senha {isEditing ? '' : '*'}
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={mostrarSenha ? 'text' : 'password'}
+                      value={donoSenha}
+                      onChange={(e) => setDonoSenha(e.target.value)}
+                      autoComplete="new-password"
+                      placeholder={isEditing ? 'Deixe em branco para manter' : 'Mínimo 6 caracteres'}
+                      className="w-full bg-field border border-line rounded-lg px-3 py-2 pr-9 text-sm focus:border-i9 focus:ring-1 focus:ring-i9 outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setMostrarSenha(v => !v)}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-ink"
+                      tabIndex={-1}
+                    >
+                      {mostrarSenha ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-bold text-muted uppercase">
+                    Confirmar Senha {isEditing ? '' : '*'}
+                  </label>
+                  <input
+                    type={mostrarSenha ? 'text' : 'password'}
+                    value={donoConfirma}
+                    onChange={(e) => setDonoConfirma(e.target.value)}
+                    autoComplete="new-password"
+                    placeholder={isEditing ? 'Deixe em branco para manter' : 'Repita a senha'}
+                    className="bg-field border border-line rounded-lg px-3 py-2 text-sm focus:border-i9 focus:ring-1 focus:ring-i9 outline-none"
+                  />
+                </div>
+                <div className="text-[11px] text-muted md:col-span-3 -mt-2">
+                  {isEditing
+                    ? 'Na edição a senha nunca é exibida: deixe em branco para manter a atual.'
+                    : 'A senha e a confirmação precisam ser iguais.'}
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-bold text-muted uppercase">Data Início *</label>
+                  <input
+                    type="date"
+                    value={dataInicio}
+                    onChange={(e) => setDataInicio(e.target.value)}
+                    className="bg-field border border-line rounded-lg px-3 py-2 text-sm focus:border-i9 focus:ring-1 focus:ring-i9 outline-none"
+                    disabled={isEditing}
+                    title={isEditing ? 'Data de criação — não editável' : ''}
+                  />
+                  <span className="text-[11px] text-muted">
+                    {isEditing ? `Cadastrada em ${fmtDataInputBR(dataInicio.replace(/-/g, '/'))}` : 'Preenchida automaticamente com a data do cadastro.'}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-bold text-muted uppercase">Situação</label>
+                  <div className="h-[38px] flex items-center">
+                    <SwitchLiberada
+                      liberada={!formData.bloqueada}
+                      onChange={(v) => setFormData(prev => ({ ...prev, bloqueada: !v }))}
+                    />
+                  </div>
+                  <span className="text-[11px] text-muted">Bloqueada = a API fiscal recusa as emissões desta empresa.</span>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-bold text-muted uppercase">Integrado ao Acesso</label>
+                  <input
+                    name="codigo_cliente_innosystem"
+                    value={formData.codigo_cliente_innosystem}
+                    onChange={handleChange}
+                    placeholder="Ex.: 150"
+                    className="bg-field border border-line rounded-lg px-3 py-2 text-sm focus:border-i9 focus:ring-1 focus:ring-i9 outline-none"
+                  />
+                  <span className="text-[11px] text-muted">Código do cliente no InnoSystem (ex.: Jade Semijoias = 150).</span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Bloco: Endereço & Contato */}
@@ -445,7 +711,7 @@ export default function EmpresaForm() {
         <div className="bg-card border border-line rounded-DEFAULT shadow p-6">
           <h2 className="text-sm font-bold text-i9 uppercase tracking-wider mb-4 border-b border-line pb-2">Fiscal & Certificado Digital</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            
+
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">
                 <label className="text-xs font-bold text-muted uppercase">Regime Tributário</label>
@@ -461,7 +727,7 @@ export default function EmpresaForm() {
               </div>
               <div className="flex flex-col gap-1.5">
                 <label className="text-xs font-bold text-muted uppercase">CSC Token</label>
-                <input name="csc_token" type="password" value={formData.csc_token} onChange={handleChange} className="bg-field border border-line rounded-lg px-3 py-2 text-sm focus:border-i9 outline-none" placeholder={isEditing ? "(Apenas se quiser alterar)" : "Token SEFAZ"} />
+                <input name="csc_token" type="password" value={formData.csc_token} onChange={handleChange} className="bg-field border border-line rounded-lg px-3 py-2 text-sm focus:border-i9 outline-none" placeholder={isEditing ? '(Apenas se quiser alterar)' : 'Token SEFAZ'} />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="flex flex-col gap-1.5">
@@ -494,7 +760,6 @@ export default function EmpresaForm() {
                 abandonar séries com gaps na sequência sem precisar inutilizar cada número.
               </div>
 
-              {/* Numeração ativa — mostra qual nº será o próximo, live do backend */}
               {isEditing && (
                 <div className="bg-white border border-line rounded-lg p-3 flex flex-col gap-2">
                   <div className="flex items-center justify-between">
@@ -561,50 +826,82 @@ export default function EmpresaForm() {
               </div>
             </div>
 
-            <div className="bg-line-soft p-4 rounded-lg flex flex-col gap-4 relative">
-              <div className="text-sm font-bold text-ink flex items-center gap-2">
-                <UploadCloud size={18} className="text-i9" /> Certificado A1 (.pfx)
-              </div>
-              
-              {isEditing && (formData as any).has_certificado && (
-                <div className="mb-2 p-3 bg-white border border-line rounded-lg text-xs flex flex-col gap-1">
-                  <div className="flex justify-between items-center">
-                    <span className="font-bold text-success">Certificado Ativo</span>
-                    { (formData as any).certificado_vencimento && 
-                      <span className="text-muted">Vence em: {new Date((formData as any).certificado_vencimento).toLocaleDateString('pt-BR')}</span>
-                    }
+            <div className="flex flex-col gap-4">
+              <div className="bg-line-soft p-4 rounded-lg flex flex-col gap-4">
+                <div className="text-sm font-bold text-ink flex items-center gap-2">
+                  <UploadCloud size={18} className="text-i9" /> Certificado A1 (.pfx)
+                </div>
+
+                {isEditing && certAtivo && (
+                  <div className="mb-2 p-3 bg-white border border-line rounded-lg text-xs flex flex-col gap-1">
+                    <div className="flex justify-between items-center">
+                      <span className="font-bold text-emerald-600">Certificado Ativo</span>
+                      {certMetaExibido?.vencimento &&
+                        <span className="text-muted">Vence em: {parseUTC(certMetaExibido.vencimento).toLocaleDateString('pt-BR')}</span>
+                      }
+                    </div>
+                    {certMetaExibido?.emissor && (
+                      <span className="text-muted truncate" title={certMetaExibido.emissor}>
+                        Emissor: {certMetaExibido.emissor}
+                      </span>
+                    )}
+                    {certMetaExibido?.sujeito && (
+                      <span className="text-muted truncate" title={certMetaExibido.sujeito}>
+                        Titular: {certMetaExibido.sujeito}
+                      </span>
+                    )}
                   </div>
-                  { (formData as any).certificado_emissor && (
-                    <span className="text-muted truncate" title={(formData as any).certificado_emissor}>
-                      Emissor: {(formData as any).certificado_emissor}
-                    </span>
-                  )}
-                  { (formData as any).certificado_sujeito && (
-                    <span className="text-muted truncate" title={(formData as any).certificado_sujeito}>
-                      Titular: {(formData as any).certificado_sujeito}
-                    </span>
-                  )}
+                )}
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-bold text-muted uppercase">
+                    {certAtivo ? 'Substituir Arquivo (.pfx)' : 'Arquivo (.pfx ou .p12)'}
+                  </label>
+                  <input type="file" accept=".pfx,.p12" onChange={handleFileChange} className="text-sm file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-i9-tint file:text-i9 hover:file:bg-i9 hover:file:text-white transition-colors cursor-pointer" />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-bold text-muted uppercase">Senha do Certificado</label>
+                  <input type="password" value={certSenha} onChange={(e) => setCertSenha(e.target.value)} className="bg-field border border-line rounded-lg px-3 py-2 text-sm focus:border-i9 outline-none" placeholder={certFile ? 'Senha obrigatória para upload' : 'Senha'} required={!!certFile} />
+                  <span className="text-[10px] text-muted leading-tight mt-1">A senha é armazenada de forma segura com criptografia de ponta a ponta.</span>
+                </div>
+              </div>
+
+              {/* Token de Integração (API Key) — admin only */}
+              {meIsAdmin && (
+                <div className="bg-i9-tint border border-i9/30 p-4 rounded-lg flex flex-col gap-2">
+                  <div className="text-sm font-bold text-ink flex items-center gap-2">
+                    Seu Token de Integração (API Key)
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-400 text-black font-extrabold tracking-wide">NOVO</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={tokenIntegracao || (isEditing ? '—' : 'Será gerado ao salvar a empresa')}
+                      className="flex-1 bg-white border border-line rounded-lg px-3 py-2 text-sm font-mono truncate focus:border-i9 outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={copiarToken}
+                      disabled={!tokenIntegracao}
+                      className="bg-white border border-i9/40 text-i9 font-bold text-sm px-3 py-2 rounded-lg hover:bg-i9 hover:text-white transition-colors disabled:opacity-40 flex items-center gap-1.5"
+                    >
+                      {copiado ? <Check size={14} /> : <Copy size={14} />}
+                      {copiado ? 'Copiado' : 'Copiar'}
+                    </button>
+                  </div>
+                  <span className="text-[11px] text-muted">
+                    Chave usada pelo InnoSystem (header <code className="font-mono">X-API-Key</code>) para autenticar as chamadas de <code className="font-mono">/integracao</code> em nome deste cliente. Nunca exposta ao navegador do cliente final.
+                  </span>
                 </div>
               )}
-
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-bold text-muted uppercase">
-                  {(formData as any).has_certificado ? "Substituir Arquivo (.pfx)" : "Arquivo (.pfx ou .p12)"}
-                </label>
-                <input type="file" accept=".pfx,.p12" onChange={handleFileChange} className="text-sm file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-i9-tint file:text-i9 hover:file:bg-i9 hover:file:text-white transition-colors cursor-pointer" />
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-bold text-muted uppercase">Senha do Certificado</label>
-                <input type="password" value={certSenha} onChange={(e) => setCertSenha(e.target.value)} className="bg-field border border-line rounded-lg px-3 py-2 text-sm focus:border-i9 outline-none" placeholder={certFile ? "Senha obrigatória para upload" : "Senha"} required={!!certFile} />
-                <span className="text-[10px] text-muted leading-tight mt-1">A senha é armazenada de forma segura com criptografia de ponta a ponta.</span>
-              </div>
             </div>
 
           </div>
         </div>
 
-        {/* Bloco: Inutilização de Faixa (Etapa G — só em modo edição) */}
+        {/* Bloco: Inutilização (só edit) */}
         {isEditing && (
           <div className="bg-card border border-line rounded-DEFAULT shadow p-6">
             <h2 className="text-sm font-bold text-i9 uppercase tracking-wider mb-4 border-b border-line pb-2">
@@ -680,7 +977,7 @@ export default function EmpresaForm() {
         )}
 
         <div className="flex justify-end gap-3">
-          <Link to="/empresas" className="px-5 py-2.5 rounded-lg text-sm font-bold text-ink-soft bg-field border border-line hover:bg-line-soft transition-colors">
+          <Link to={voltarPara} className="px-5 py-2.5 rounded-lg text-sm font-bold text-ink-soft bg-field border border-line hover:bg-line-soft transition-colors">
             Cancelar
           </Link>
           <button type="submit" disabled={salvando} className="flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-bold text-white bg-gradient-to-b from-i9 to-i9-dark shadow-sm hover:opacity-90 disabled:opacity-50 transition-opacity">

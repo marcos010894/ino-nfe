@@ -7,10 +7,21 @@ import { setToken } from '../lib/auth';
  * Endpoint de entrada SSO via Token de Integração.
  *
  * Fluxo: InnoSystem chama POST /integracao/sessao com seu X-API-Key (do servidor),
- * recebe um JWT de 15min e redireciona o usuário pra /sso?token=<jwt>[&rascunho=<id>].
- * Aqui, guardamos o JWT no localStorage e navegamos pra /emitir (limpando a URL
+ * recebe um JWT de 15min e redireciona o usuário pra
+ * /sso?token=<jwt>[&rascunho=<id>][&redirect=<rota>].
+ * Aqui, guardamos o JWT no localStorage e navegamos pro destino (limpando a URL
  * pra o token não vazar em histórico do browser).
+ *
+ * `redirect` aceita uma rota interna da whitelist abaixo. Se omitida ou inválida,
+ * cai em `/emitir` (comportamento anterior).
  */
+const REDIRECT_WHITELIST = new Set<string>([
+  '/emitir',
+  '/documentos',
+  '/documentos/rascunhos',
+  '/',
+]);
+
 export default function SSO() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -19,6 +30,10 @@ export default function SSO() {
   useEffect(() => {
     const token = params.get('token');
     const rascunho = params.get('rascunho');
+    const redirect = params.get('redirect');
+    // Impersonate admin→dono: master abre a empresa alvo em nova aba;
+    // precisa carregar essa empresa específica no /emitir (o dono pode ter várias).
+    const empresaId = params.get('empresa_id');
 
     if (!token) {
       setErro('Link SSO inválido: parâmetro `token` ausente.');
@@ -27,9 +42,16 @@ export default function SSO() {
 
     setToken(token);
 
+    // Whitelist de rotas — evita open-redirect via ?redirect=https://evil
+    const base =
+      redirect && REDIRECT_WHITELIST.has(redirect) ? redirect : '/emitir';
+    const extra: string[] = [];
+    if (rascunho) extra.push(`rascunho=${encodeURIComponent(rascunho)}`);
+    if (empresaId && /^\d+$/.test(empresaId)) extra.push(`empresa_id=${empresaId}`);
+    const destino = extra.length ? `${base}?${extra.join('&')}` : base;
+
     // Substitui a URL (não empilha no histórico) removendo o token —
     // evita que ele apareça em back/forward, referer ou histórico do browser.
-    const destino = rascunho ? `/emitir?rascunho=${encodeURIComponent(rascunho)}` : '/emitir';
     navigate(destino, { replace: true });
   }, [params, navigate]);
 
