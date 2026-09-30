@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  AlertTriangle, CheckCircle2, Loader2, Lock, Mail, Printer,
+  AlertTriangle, CheckCircle2, Loader2, Lock, Mail, Pencil, Printer,
   Trash2, XCircle, Copy, ShieldAlert, Download, Send,
 } from 'lucide-react';
 import api from '../../lib/api';
@@ -70,6 +70,9 @@ function motivoRejeicao(r: any): { motivo: string; cstat: string } {
 export default function EmitirNota() {
   const [searchParams] = useSearchParams();
   const rascunhoId = searchParams.get('rascunho');
+  // Admin (painel master) manda `?empresa_id=X` pra abrir o emissor
+  // na empresa correta em vez da primeira do usuário.
+  const empresaIdParam = searchParams.get('empresa_id');
 
   const [empresas, setEmpresas] = useState<Empresa[]>([]);
   const [empresaId, setEmpresaId] = useState<string>('');
@@ -88,6 +91,9 @@ export default function EmitirNota() {
   const [previewFonte, setPreviewFonte] = useState<string>('');
   const [previewLoading, setPreviewLoading] = useState<boolean>(false);
   const [previewErro, setPreviewErro] = useState<string>('');
+
+  // Modal editar endereço do cliente do rascunho
+  const [editarEnderecoOpen, setEditarEnderecoOpen] = useState<boolean>(false);
 
   // Cadeado técnico
   const [gavetaAberta, setGavetaAberta] = useState<boolean>(false);
@@ -109,7 +115,12 @@ export default function EmitirNota() {
   useEffect(() => {
     api.get('/empresas/').then((res) => {
       setEmpresas(res.data);
-      if (res.data.length > 0) setEmpresaId(String(res.data[0].id));
+      // Se veio empresa_id na URL (fluxo admin "Acessar emissor"), prioriza esse.
+      // Fallback pra primeira da lista mantém comportamento antigo do dono comum.
+      const idQuery = empresaIdParam && res.data.some((e: Empresa) => String(e.id) === empresaIdParam)
+        ? empresaIdParam
+        : (res.data.length > 0 ? String(res.data[0].id) : '');
+      if (idQuery) setEmpresaId(idQuery);
     }).catch((e) => console.error('Erro empresas:', e));
   }, []);
 
@@ -127,12 +138,13 @@ export default function EmitirNota() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (previewOpen) setPreviewOpen(false);
+      else if (editarEnderecoOpen) setEditarEnderecoOpen(false);
       else if (modalSenhaAberto) setModalSenhaAberto(false);
       else if (gavetaAberta) setGavetaAberta(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [previewOpen, modalSenhaAberto, gavetaAberta]);
+  }, [previewOpen, editarEnderecoOpen, modalSenhaAberto, gavetaAberta]);
 
   // Parse do json_venda pra render de conferência
   const venda = useMemo(() => {
@@ -346,9 +358,19 @@ export default function EmitirNota() {
                 <div className="flex justify-between items-start gap-4 mb-5">
                   <div>
                     <div className="text-[10px] font-bold uppercase tracking-wider text-muted mb-1">
-                      Venda #{rascunho.id} · recebida em {new Date(rascunho.criado_em).toLocaleString('pt-BR')}
+                      Venda #{rascunho.id} · recebida em {new Date(/[Zz]$|[+-]\d{2}:?\d{2}$/.test(rascunho.criado_em) ? rascunho.criado_em : rascunho.criado_em + 'Z').toLocaleString('pt-BR')}
                     </div>
-                    <h3 className="text-xl font-extrabold tracking-tight">Conferir e emitir</h3>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-xl font-extrabold tracking-tight">Conferir e emitir</h3>
+                      <button
+                        onClick={() => setEditarEnderecoOpen(true)}
+                        disabled={!!notaEmitida}
+                        title="Editar endereço do cliente"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-i9 hover:text-i9-dark hover:bg-i9-tint px-2 py-1 rounded-md disabled:opacity-40"
+                      >
+                        <Pencil size={13} /> Editar endereço
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -614,6 +636,21 @@ export default function EmitirNota() {
         </div>
       )}
 
+      {/* Modal editar endereço do cliente do rascunho */}
+      {editarEnderecoOpen && rascunho && venda && (
+        <EditarEnderecoModal
+          rascunhoId={rascunho.id}
+          clienteNome={venda.cliente?.nome || ''}
+          enderecoAtual={venda.cliente?.endereco || {}}
+          onFechar={() => setEditarEnderecoOpen(false)}
+          onSalvo={(rascunhoAtualizado) => {
+            setRascunho(rascunhoAtualizado);
+            setEditarEnderecoOpen(false);
+            setToast('Endereço atualizado.');
+          }}
+        />
+      )}
+
       {/* Gaveta técnica */}
       {gavetaAberta && (
         <GavetaTecnica
@@ -689,6 +726,255 @@ function LinhaTotal({ rotulo, valor }: { rotulo: string; valor: number }) {
     <div className="flex justify-between text-sm text-ink-soft">
       <span>{rotulo}</span>
       <span className="font-mono">R$ {fmtMoeda(valor)}</span>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Modal de edição do endereço do cliente do rascunho.
+// InnoSystem manda endereço incompleto em algumas vendas — sem cidade/UF/CEP
+// NF-e 55 não sai. Este modal permite ajustar os campos aqui sem depender
+// do operador reeditar no ERP e re-enviar.
+// ---------------------------------------------------------------------------
+function EditarEnderecoModal({
+  rascunhoId,
+  clienteNome,
+  enderecoAtual,
+  onFechar,
+  onSalvo,
+}: {
+  rascunhoId: number;
+  clienteNome: string;
+  enderecoAtual: any;
+  onFechar: () => void;
+  onSalvo: (rascunho: any) => void;
+}) {
+  const [cep, setCep] = useState<string>(enderecoAtual?.cep || '');
+  const [logradouro, setLogradouro] = useState<string>(enderecoAtual?.logradouro || '');
+  const [numero, setNumero] = useState<string>(enderecoAtual?.numero || '');
+  const [complemento, setComplemento] = useState<string>(enderecoAtual?.complemento || '');
+  const [bairro, setBairro] = useState<string>(enderecoAtual?.bairro || '');
+  const [cidade, setCidade] = useState<string>(enderecoAtual?.cidade || '');
+  const [uf, setUf] = useState<string>((enderecoAtual?.uf || '').toUpperCase());
+  const [codigoMunicipio, setCodigoMunicipio] = useState<string>(enderecoAtual?.codigo_municipio || '');
+  const [buscandoCep, setBuscandoCep] = useState<boolean>(false);
+  const [salvando, setSalvando] = useState<boolean>(false);
+  const [erro, setErro] = useState<string>('');
+
+  function formatCep(v: string) {
+    const d = v.replace(/\D/g, '').slice(0, 8);
+    return d.length > 5 ? `${d.slice(0, 5)}-${d.slice(5)}` : d;
+  }
+
+  async function buscarCep(cepValor: string) {
+    const limpo = cepValor.replace(/\D/g, '');
+    if (limpo.length !== 8) return;
+    setBuscandoCep(true);
+    try {
+      const res = await fetch(`https://viacep.com.br/ws/${limpo}/json/`);
+      if (res.ok) {
+        const data = await res.json();
+        if (!data.erro) {
+          if (data.logradouro) setLogradouro(data.logradouro);
+          if (data.bairro) setBairro(data.bairro);
+          if (data.localidade) setCidade(data.localidade);
+          if (data.uf) setUf(String(data.uf).toUpperCase());
+          if (data.ibge) setCodigoMunicipio(String(data.ibge));
+        }
+      }
+    } catch {
+      /* silencioso — usuário pode preencher manual */
+    } finally {
+      setBuscandoCep(false);
+    }
+  }
+
+  async function salvar() {
+    setErro('');
+    // Validação mínima pra NF-e 55 (evita 400 de payload depois)
+    const faltando: string[] = [];
+    if (!logradouro.trim()) faltando.push('logradouro');
+    if (!bairro.trim()) faltando.push('bairro');
+    if (!cidade.trim()) faltando.push('cidade');
+    if (!uf.trim() || uf.trim().length !== 2) faltando.push('UF');
+    if (!cep.replace(/\D/g, '') || cep.replace(/\D/g, '').length !== 8) faltando.push('CEP');
+    if (faltando.length) {
+      setErro(`Preencha: ${faltando.join(', ')}.`);
+      return;
+    }
+    setSalvando(true);
+    try {
+      const res = await api.patch(`/integracao/rascunhos/${rascunhoId}/endereco`, {
+        logradouro: logradouro.trim(),
+        numero: numero.trim(),
+        complemento: complemento.trim(),
+        bairro: bairro.trim(),
+        cidade: cidade.trim(),
+        uf: uf.trim().toUpperCase(),
+        cep: cep.replace(/\D/g, ''),
+        codigo_municipio: codigoMunicipio.trim(),
+      });
+      onSalvo(res.data);
+    } catch (e: any) {
+      setErro(e?.response?.data?.detail || 'Falha ao salvar o endereço.');
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 bg-ink/60 backdrop-blur-sm z-[110] grid place-items-center p-4"
+      onClick={(e) => { if (e.target === e.currentTarget) onFechar(); }}
+    >
+      <div className="bg-card border border-line rounded-DEFAULT shadow-2xl w-full max-w-2xl">
+        <div className="flex items-center justify-between p-5 border-b border-line">
+          <div>
+            <div className="text-[10px] font-bold uppercase tracking-wider text-muted mb-0.5">
+              Editar endereço · Venda #{rascunhoId}
+            </div>
+            <h3 className="text-lg font-extrabold">{clienteNome || 'Cliente'}</h3>
+          </div>
+          <button
+            onClick={onFechar}
+            className="text-muted hover:text-ink p-1 rounded"
+            title="Fechar (Esc)"
+          >
+            <XCircle size={20} />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4">
+          {/* CEP */}
+          <div>
+            <label className="block text-xs font-bold text-muted uppercase mb-1">CEP</label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={cep}
+                onChange={(e) => {
+                  const f = formatCep(e.target.value);
+                  setCep(f);
+                  if (f.replace(/\D/g, '').length === 8) buscarCep(f);
+                }}
+                placeholder="00000-000"
+                maxLength={9}
+                className="flex-1 border border-line rounded-lg px-3 py-2 text-sm font-mono focus:border-i9 focus:outline-none"
+              />
+              {buscandoCep && (
+                <span className="inline-flex items-center px-2 text-xs text-muted">
+                  <Loader2 size={14} className="animate-spin mr-1" /> buscando…
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] text-muted mt-1">
+              Digite o CEP e a gente preenche o resto (dá pra editar depois).
+            </div>
+          </div>
+
+          {/* Logradouro + número */}
+          <div className="grid grid-cols-[1fr_120px] gap-3">
+            <div>
+              <label className="block text-xs font-bold text-muted uppercase mb-1">Logradouro</label>
+              <input
+                type="text"
+                value={logradouro}
+                onChange={(e) => setLogradouro(e.target.value)}
+                className="w-full border border-line rounded-lg px-3 py-2 text-sm focus:border-i9 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-muted uppercase mb-1">Número</label>
+              <input
+                type="text"
+                value={numero}
+                onChange={(e) => setNumero(e.target.value)}
+                placeholder="SN"
+                className="w-full border border-line rounded-lg px-3 py-2 text-sm focus:border-i9 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Complemento + bairro */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-muted uppercase mb-1">Complemento</label>
+              <input
+                type="text"
+                value={complemento}
+                onChange={(e) => setComplemento(e.target.value)}
+                className="w-full border border-line rounded-lg px-3 py-2 text-sm focus:border-i9 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-muted uppercase mb-1">Bairro</label>
+              <input
+                type="text"
+                value={bairro}
+                onChange={(e) => setBairro(e.target.value)}
+                className="w-full border border-line rounded-lg px-3 py-2 text-sm focus:border-i9 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Cidade + UF + código município */}
+          <div className="grid grid-cols-[1fr_80px_140px] gap-3">
+            <div>
+              <label className="block text-xs font-bold text-muted uppercase mb-1">Cidade</label>
+              <input
+                type="text"
+                value={cidade}
+                onChange={(e) => setCidade(e.target.value)}
+                className="w-full border border-line rounded-lg px-3 py-2 text-sm focus:border-i9 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-muted uppercase mb-1">UF</label>
+              <input
+                type="text"
+                value={uf}
+                onChange={(e) => setUf(e.target.value.toUpperCase().slice(0, 2))}
+                maxLength={2}
+                className="w-full border border-line rounded-lg px-3 py-2 text-sm font-mono uppercase focus:border-i9 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-muted uppercase mb-1">Cód. IBGE</label>
+              <input
+                type="text"
+                value={codigoMunicipio}
+                onChange={(e) => setCodigoMunicipio(e.target.value.replace(/\D/g, '').slice(0, 7))}
+                maxLength={7}
+                className="w-full border border-line rounded-lg px-3 py-2 text-sm font-mono focus:border-i9 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {erro && (
+            <div className="bg-warn-tint border border-warn/30 text-warn text-sm p-3 rounded-DEFAULT flex items-start gap-2">
+              <AlertTriangle size={14} className="mt-0.5" /><span>{erro}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="flex justify-end gap-2 p-5 border-t border-line">
+          <button
+            onClick={onFechar}
+            disabled={salvando}
+            className="px-4 py-2 text-sm font-semibold text-muted hover:text-ink rounded-lg"
+          >
+            Cancelar
+          </button>
+          <button
+            onClick={salvar}
+            disabled={salvando}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-extrabold text-white bg-i9 hover:bg-i9-dark rounded-lg disabled:opacity-40"
+          >
+            {salvando ? <Loader2 size={14} className="animate-spin" /> : null}
+            Salvar endereço
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

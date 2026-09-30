@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Trash2 } from 'lucide-react';
 import api from '../../lib/api';
 
 export default function NotasRecebidas() {
   const [rascunhos, setRascunhos] = useState<any[]>([]);
   const [tokenIntegracao, setTokenIntegracao] = useState<string>('');
   const [loading, setLoading] = useState(true);
+  const [excluindoId, setExcluindoId] = useState<number | null>(null);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -16,7 +18,7 @@ export default function NotasRecebidas() {
     try {
       const res = await api.get('/integracao/rascunhos');
       setRascunhos(res.data);
-      
+
       const userRes = await api.get('/auth/me');
       setTokenIntegracao(userRes.data.token_integracao);
     } catch (err) {
@@ -28,6 +30,19 @@ export default function NotasRecebidas() {
 
   const handleEmitir = (id: number) => {
     navigate(`/emitir?rascunho=${id}`);
+  };
+
+  const handleExcluir = async (id: number) => {
+    if (!confirm(`Excluir a venda ${id}? Ela volta a ficar editável no InnoSystem.`)) return;
+    setExcluindoId(id);
+    try {
+      await api.delete(`/integracao/rascunhos/${id}`);
+      setRascunhos(prev => prev.filter(r => r.id !== id));
+    } catch (err: any) {
+      alert(err?.response?.data?.detail || 'Não consegui excluir o rascunho.');
+    } finally {
+      setExcluindoId(null);
+    }
   };
 
   return (
@@ -73,7 +88,7 @@ export default function NotasRecebidas() {
                 return (
                   <tr key={r.id}>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                      {new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(r.criado_em))}
+                      {new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(/[Zz]$|[+-]\d{2}:?\d{2}$/.test(r.criado_em) ? r.criado_em : r.criado_em + 'Z'))}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
                       {nomeCliente}
@@ -82,12 +97,22 @@ export default function NotasRecebidas() {
                       R$ {r.valor_total?.toFixed(2) || '0.00'}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                      <button
-                        onClick={() => handleEmitir(r.id)}
-                        className="text-primary-600 hover:text-primary-900 bg-primary-50 px-3 py-1 rounded-md"
-                      >
-                        Gerar Nota
-                      </button>
+                      <div className="flex justify-end items-center gap-2">
+                        <button
+                          onClick={() => handleEmitir(r.id)}
+                          className="text-primary-600 hover:text-primary-900 bg-primary-50 px-3 py-1 rounded-md"
+                        >
+                          Gerar Nota
+                        </button>
+                        <button
+                          onClick={() => handleExcluir(r.id)}
+                          disabled={excluindoId === r.id}
+                          title="Excluir rascunho (volta a ficar editável no InnoSystem)"
+                          className="text-red-600 hover:text-red-800 hover:bg-red-50 p-1.5 rounded-md disabled:opacity-40"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
