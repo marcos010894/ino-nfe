@@ -112,11 +112,15 @@ def _ja_enviou_periodo(session: Session, empresa_id: int, periodo_ref: str) -> b
 def _carregar_notas_periodo(
     session: Session, empresa_id: int, inicio: datetime, fim: datetime
 ) -> list[Nota]:
-    """Só notas com documento fiscal — autorizada/cancelada."""
+    """Só notas com documento fiscal — autorizada, cancelada ou inutilizada.
+
+    Inutilizada entra pro contador declarar a quebra de sequência no livro fiscal
+    (evita "gap" de numeração — o pedido de inutilização tem XML/protocolo SEFAZ
+    próprio, tratado em pasta separada no ZIP)."""
     notas = session.exec(
         select(Nota).where(
             Nota.empresa_id == empresa_id,
-            Nota.status.in_(["autorizada", "cancelada"]),  # type: ignore[attr-defined]
+            Nota.status.in_(["autorizada", "cancelada", "inutilizada"]),  # type: ignore[attr-defined]
         )
     ).all()
     return [n for n in notas if n.criado_em and inicio <= n.criado_em <= fim]

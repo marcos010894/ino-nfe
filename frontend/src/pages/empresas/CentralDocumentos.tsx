@@ -41,6 +41,7 @@ interface PreviewExport {
   qtd_nfce_autorizadas: number;
   qtd_nfe_autorizadas: number;
   qtd_canceladas: number;
+  qtd_inutilizadas: number;
   qtd_total: number;
   valor_total_autorizadas: number;
 }
@@ -73,7 +74,7 @@ interface Empresa {
 // ---------------------------------------------------------------------------
 // Seletor de período — presets + helper
 // ---------------------------------------------------------------------------
-type Preset = 'este_mes' | 'mes_passado' | 'ultimos_7' | 'ontem' | 'hoje' | 'custom';
+type Preset = 'este_mes_ate_agora' | 'este_mes' | 'mes_passado' | 'esta_semana' | 'ultimos_7' | 'ontem' | 'hoje' | 'custom';
 
 interface Intervalo {
   inicio: Date;
@@ -107,12 +108,33 @@ function resolverIntervalo(preset: Preset, ref: Date, customIni: string, customF
     const fim = fimDoDia(ontem);
     return { inicio: ini, fim, labelCurto: 'Ontem', labelLongo: `${fmtBR(ini)} a ${fmtBR(fim)}` };
   }
+  if (preset === 'esta_semana') {
+    // Semana começa segunda (getDay: 0=domingo, 1=segunda…). Se hoje é domingo,
+    // considera semana anterior (segunda passada até domingo hoje).
+    const diaSemana = hoje.getDay(); // 0..6
+    const diasParaSegunda = (diaSemana + 6) % 7; // 0=dom→6 dias, 1=seg→0, 2=ter→1…
+    const seg = new Date(hoje);
+    seg.setDate(hoje.getDate() - diasParaSegunda);
+    const ini = inicioDoDia(seg);
+    const fim = fimDoDia(hoje);
+    return { inicio: ini, fim, labelCurto: 'Esta semana', labelLongo: `${fmtBR(ini)} a ${fmtBR(fim)}` };
+  }
   if (preset === 'ultimos_7') {
     const inicio7 = new Date(hoje);
     inicio7.setDate(hoje.getDate() - 6);
     const ini = inicioDoDia(inicio7);
     const fim = fimDoDia(hoje);
     return { inicio: ini, fim, labelCurto: 'Últimos 7 dias', labelLongo: `${fmtBR(ini)} a ${fmtBR(fim)}` };
+  }
+  if (preset === 'este_mes_ate_agora') {
+    // Do dia 1 do mês corrente até HOJE (não estende pro fim do mês).
+    const ini = primeiroDiaMes(hoje);
+    const fim = fimDoDia(hoje);
+    return {
+      inicio: ini, fim,
+      labelCurto: `${NOME_MES_PT[hoje.getMonth()]} até hoje`,
+      labelLongo: `${fmtBR(ini)} a ${fmtBR(fim)}`,
+    };
   }
   if (preset === 'mes_passado') {
     const mp = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1);
@@ -227,7 +249,7 @@ export default function CentralDocumentos() {
 
   // Filtros
   const [filtroStatus, setFiltroStatus] = useState<string>('');
-  const [preset, setPreset] = useState<Preset>('este_mes');
+  const [preset, setPreset] = useState<Preset>('este_mes_ate_agora');
   const [periodoRef, setPeriodoRef] = useState<Date>(() => new Date());
   const [customInicio, setCustomInicio] = useState<string>('');
   const [customFim, setCustomFim] = useState<string>('');
@@ -588,7 +610,7 @@ export default function CentralDocumentos() {
     return (
       intervalo.inicio.getFullYear() === hoje.getFullYear() &&
       intervalo.inicio.getMonth() === hoje.getMonth() &&
-      preset === 'este_mes'
+      (preset === 'este_mes' || preset === 'este_mes_ate_agora')
     );
   }, [intervalo, preset]);
 
@@ -713,7 +735,7 @@ export default function CentralDocumentos() {
     // Ir pro mês anterior. Se estava em preset != este_mes, migra pra este_mes com ref no mês anterior.
     const proximoRef = new Date(periodoRef.getFullYear(), periodoRef.getMonth() - 1, 1);
     setPeriodoRef(proximoRef);
-    setPreset('este_mes');
+    setPreset('este_mes_ate_agora');
   };
   const setaDireita = () => {
     const proximoRef = new Date(periodoRef.getFullYear(), periodoRef.getMonth() + 1, 1);
@@ -721,7 +743,7 @@ export default function CentralDocumentos() {
     // Bloqueia avançar além do mês atual.
     if (proximoRef > primeiroDiaMes(hoje)) return;
     setPeriodoRef(proximoRef);
-    setPreset('este_mes');
+    setPreset('este_mes_ate_agora');
   };
   const desabilitaSetaDireita = periodoRef.getFullYear() === new Date().getFullYear()
     && periodoRef.getMonth() === new Date().getMonth();
@@ -967,12 +989,14 @@ export default function CentralDocumentos() {
                     <div className="fixed inset-0 z-20" onClick={() => setDropdownPeriodoAberto(false)} />
                     <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1 z-30 bg-card border border-line rounded-lg shadow-lg py-1 w-48">
                       {([
-                        ['este_mes', 'Este mês'],
+                        ['este_mes_ate_agora', 'Este mês (até hoje)'],
+                        ['este_mes', 'Este mês (fechado)'],
                         ['mes_passado', 'Mês passado'],
+                        ['esta_semana', 'Esta semana'],
                         ['ultimos_7', 'Últimos 7 dias'],
                         ['ontem', 'Ontem'],
                         ['hoje', 'Hoje'],
-                        ['custom', 'Escolher período'],
+                        ['custom', 'Por data (escolher)'],
                       ] as [Preset, string][]).map(([key, label]) => (
                         <button
                           key={key}
@@ -991,7 +1015,7 @@ export default function CentralDocumentos() {
               <button
                 type="button"
                 onClick={setaDireita}
-                disabled={desabilitaSetaDireita && preset === 'este_mes'}
+                disabled={desabilitaSetaDireita && (preset === 'este_mes' || preset === 'este_mes_ate_agora')}
                 className="px-3 hover:bg-line-soft transition-colors text-ink-soft disabled:opacity-30 disabled:cursor-not-allowed"
                 title={desabilitaSetaDireita ? 'Já está no mês atual' : 'Próximo mês'}
               >
@@ -1073,9 +1097,9 @@ export default function CentralDocumentos() {
                   <th className="px-4 py-3">Nº Venda</th>
                   <th className="px-4 py-3">Número</th>
                   <th className="px-4 py-3">Série</th>
-                  <th className="px-4 py-3">Emissão</th>
+                  <th className="px-4 py-3">Data lançamento</th>
                   <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Data do Status</th>
+                  <th className="px-4 py-3">Emissão</th>
                   <th className="px-4 py-3">Cliente</th>
                   <th className="px-4 py-3">Valor da Nota</th>
                   <th className="px-4 py-3 text-right">Ações</th>
@@ -1644,6 +1668,11 @@ export default function CentralDocumentos() {
                     <div className="text-2xl font-extrabold text-ink">{preview.qtd_canceladas}</div>
                     <div className="text-[10px] text-muted">no ZIP também</div>
                   </div>
+                  <div className="bg-line-soft border border-line rounded-lg p-3 text-center">
+                    <div className="text-[10px] font-extrabold text-muted uppercase">Inutilizadas</div>
+                    <div className="text-2xl font-extrabold text-ink">{preview.qtd_inutilizadas}</div>
+                    <div className="text-[10px] text-muted">no ZIP também</div>
+                  </div>
                 </div>
 
                 <div className="bg-line-soft/50 border border-line-soft p-3 rounded-lg text-[11px] text-ink-soft flex flex-col gap-1">
@@ -1944,7 +1973,7 @@ export default function CentralDocumentos() {
                     <div>
                       <b>{previewEnvio.qtd_total}</b> nota{previewEnvio.qtd_total === 1 ? '' : 's'} no ZIP
                       {previewEnvio.qtd_total > 0 && (
-                        <> · <b>{previewEnvio.qtd_nfce_autorizadas}</b> NFC-e · <b>{previewEnvio.qtd_nfe_autorizadas}</b> NF-e · <b>{previewEnvio.qtd_canceladas}</b> cancelada{previewEnvio.qtd_canceladas === 1 ? '' : 's'}</>
+                        <> · <b>{previewEnvio.qtd_nfce_autorizadas}</b> NFC-e · <b>{previewEnvio.qtd_nfe_autorizadas}</b> NF-e · <b>{previewEnvio.qtd_canceladas}</b> cancelada{previewEnvio.qtd_canceladas === 1 ? '' : 's'} · <b>{previewEnvio.qtd_inutilizadas}</b> inutilizada{previewEnvio.qtd_inutilizadas === 1 ? '' : 's'}</>
                       )}
                     </div>
                     {previewEnvio.qtd_total > 0 && (

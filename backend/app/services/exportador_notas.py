@@ -67,9 +67,11 @@ def _modelo_da_nota(nota: Nota) -> int:
 
 
 def _pasta_da_nota(nota: Nota) -> str:
-    """Pasta destino dentro do ZIP. Cancelada tem pasta própria."""
+    """Pasta destino dentro do ZIP. Cancelada e Inutilizada têm pasta própria."""
     if nota.status == "cancelada":
         return "Canceladas"
+    if nota.status == "inutilizada":
+        return "Inutilizadas"
     return "NFC-e" if _modelo_da_nota(nota) == 65 else "NF-e"
 
 
@@ -85,6 +87,7 @@ class ResumoExport:
     qtd_nfce_autorizadas: int = 0
     qtd_nfe_autorizadas: int = 0
     qtd_canceladas: int = 0
+    qtd_inutilizadas: int = 0
     valor_total_autorizadas: float = 0.0
     empresa_nome: str = ""
     empresa_cnpj: str = ""
@@ -93,7 +96,7 @@ class ResumoExport:
 
     @property
     def qtd_total(self) -> int:
-        return self.qtd_nfce_autorizadas + self.qtd_nfe_autorizadas + self.qtd_canceladas
+        return self.qtd_nfce_autorizadas + self.qtd_nfe_autorizadas + self.qtd_canceladas + self.qtd_inutilizadas
 
 
 @dataclass
@@ -128,6 +131,8 @@ def resumir(
         modelo = _modelo_da_nota(n)
         if n.status == "cancelada":
             resumo.qtd_canceladas += 1
+        elif n.status == "inutilizada":
+            resumo.qtd_inutilizadas += 1
         elif n.status == "autorizada":
             if modelo == 65:
                 resumo.qtd_nfce_autorizadas += 1
@@ -185,7 +190,8 @@ def _gerar_relatorio_pdf(resumo: ResumoExport, notas: list[Nota]) -> bytes:
     story.append(Paragraph(
         f"<b>NFC-e autorizadas:</b> {resumo.qtd_nfce_autorizadas} · "
         f"<b>NF-e autorizadas:</b> {resumo.qtd_nfe_autorizadas} · "
-        f"<b>Canceladas:</b> {resumo.qtd_canceladas}",
+        f"<b>Canceladas:</b> {resumo.qtd_canceladas} · "
+        f"<b>Inutilizadas:</b> {resumo.qtd_inutilizadas}",
         styles["Normal"],
     ))
     story.append(Paragraph(
@@ -251,8 +257,7 @@ async def preparar_lote(
     pra empacotar).
     """
     acbr = acbr_service or ACBrAPIService()
-    # `set` pra evitar duplicata caso duas rotas empacotem a mesma nota
-    notas_com_doc = [n for n in notas if n.status in ("autorizada", "cancelada")]
+    notas_com_doc = [n for n in notas if n.status in ("autorizada", "cancelada", "inutilizada")]
     resumo = resumir(empresa, notas_com_doc, inicio, fim)
     falhas: list[str] = []
 
@@ -278,6 +283,25 @@ async def preparar_lote(
 
             modelo = _modelo_da_nota(n)
 
+            # Inutilizada: acbr_id é do próprio evento de inutilização — só baixar
+            # os arquivos da inutilização (não há nota autorizada).
+            if n.status == "inutilizada":
+                if incluir in ("xml", "ambos"):
+                    ok, data = await acbr.baixar_xml_evento(n.acbr_id, modelo=modelo, evento="inutilizacao")
+                    if ok:
+                        zf.writestr(f"{base}_INUTILIZACAO.xml", data)
+                    else:
+                        falhas.append(f"{base}_INUTILIZACAO.xml: ACBr rejeitou — {data}")
+                if incluir in ("pdf", "ambos"):
+                    ok, data = await acbr.baixar_pdf_evento(n.acbr_id, modelo=modelo, evento="inutilizacao")
+                    if ok:
+                        zf.writestr(f"{base}_INUTILIZACAO.pdf", data)
+                    else:
+                        falhas.append(f"{base}_INUTILIZACAO.pdf: ACBr rejeitou — {data}")
+                continue
+
+            # Autorizada/Cancelada: sempre baixar XML+PDF da nota (autorização vale
+            # até depois de cancelar — contador precisa do XML original + do evento).
             if incluir in ("xml", "ambos"):
                 ok, data = await acbr.baixar_xml(n.acbr_id, modelo=modelo)
                 if ok:
@@ -291,6 +315,22 @@ async def preparar_lote(
                     zf.writestr(f"{base}.pdf", data)
                 else:
                     falhas.append(f"{base}.pdf: ACBr rejeitou — {data}")
+
+            # Cancelada: ainda baixar o XML/PDF do evento de cancelamento (SEFAZ
+            # exige que o contador tenha o protocolo do cancelamento também).
+            if n.status == "cancelada":
+                if incluir in ("xml", "ambos"):
+                    ok, data = await acbr.baixar_xml_evento(n.acbr_id, modelo=modelo, evento="cancelamento")
+                    if ok:
+                        zf.writestr(f"{base}_CANCELAMENTO.xml", data)
+                    else:
+                        falhas.append(f"{base}_CANCELAMENTO.xml: ACBr rejeitou — {data}")
+                if incluir in ("pdf", "ambos"):
+                    ok, data = await acbr.baixar_pdf_evento(n.acbr_id, modelo=modelo, evento="cancelamento")
+                    if ok:
+                        zf.writestr(f"{base}_CANCELAMENTO.pdf", data)
+                    else:
+                        falhas.append(f"{base}_CANCELAMENTO.pdf: ACBr rejeitou — {data}")
 
         if falhas:
             zf.writestr("RELATORIO_FALHAS.txt", "\n".join(falhas).encode("utf-8"))

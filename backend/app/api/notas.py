@@ -1292,7 +1292,7 @@ def preview_exportar_lote(
     empresa = _verificar_empresa(empresa_id, session, current_user)
     inicio, fim = _parse_data_range(data_inicio, data_fim)
     notas = _filtrar_notas_periodo(session, empresa_id, status, modelo, inicio, fim)
-    notas_com_doc = [n for n in notas if n.status in ("autorizada", "cancelada")]
+    notas_com_doc = [n for n in notas if n.status in ("autorizada", "cancelada", "inutilizada")]
     resumo = exportador_notas.resumir(empresa, notas_com_doc, inicio, fim)
     return {
         "empresa": {"id": empresa.id, "cnpj": empresa.cnpj, "nome": resumo.empresa_nome},
@@ -1304,6 +1304,7 @@ def preview_exportar_lote(
         "qtd_nfce_autorizadas": resumo.qtd_nfce_autorizadas,
         "qtd_nfe_autorizadas": resumo.qtd_nfe_autorizadas,
         "qtd_canceladas": resumo.qtd_canceladas,
+        "qtd_inutilizadas": resumo.qtd_inutilizadas,
         "qtd_total": resumo.qtd_total,
         "valor_total_autorizadas": resumo.valor_total_autorizadas,
         "notas": resumo.notas_resumo,

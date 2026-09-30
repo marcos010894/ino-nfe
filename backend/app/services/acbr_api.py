@@ -1572,6 +1572,71 @@ class ACBrAPIService:
         logger.warning(f"NF-e rejeitada pela ACBr API ({response.status_code}): {response.text}")
         return "rejeitada", {"status_code": response.status_code, **res_json}
 
+    async def baixar_xml_evento(
+        self,
+        documento_id: str,
+        modelo: int = 65,
+        evento: str = "cancelamento",
+    ) -> Tuple[bool, Union[bytes, Dict[str, Any]]]:
+        """Baixa o XML de um evento vinculado ao doc fiscal.
+
+        `evento` pode ser 'cancelamento' (GET /{nfe|nfce}/{id}/cancelamento/xml)
+        ou 'inutilizacao' (GET /{nfe|nfce}/inutilizacoes/{id}/xml — id é do próprio
+        evento de inutilização, não da nota).
+        """
+        try:
+            token = await self._get_access_token()
+        except Exception as e:
+            return False, {"erro": f"Falha de autenticação ACBr: {e}"}
+        recurso = "nfce" if modelo == 65 else "nfe"
+        if evento == "inutilizacao":
+            url = f"{self.base_url}/{recurso}/inutilizacoes/{documento_id}/xml"
+        else:
+            url = f"{self.base_url}/{recurso}/{documento_id}/cancelamento/xml"
+        headers = {"Authorization": f"Bearer {token}"}
+        try:
+            async with httpx.AsyncClient() as client:
+                r = await client.get(url, headers=headers, timeout=15.0)
+        except Exception as e:
+            return False, {"erro": str(e)}
+        if r.status_code == 200:
+            return True, r.content
+        try:
+            body = r.json()
+        except Exception:
+            body = {"raw": r.text}
+        return False, {"status_code": r.status_code, **body}
+
+    async def baixar_pdf_evento(
+        self,
+        documento_id: str,
+        modelo: int = 65,
+        evento: str = "cancelamento",
+    ) -> Tuple[bool, Union[bytes, Dict[str, Any]]]:
+        """PDF do evento — cancelamento ou inutilizacao. Simétrico a baixar_xml_evento."""
+        try:
+            token = await self._get_access_token()
+        except Exception as e:
+            return False, {"erro": f"Falha de autenticação ACBr: {e}"}
+        recurso = "nfce" if modelo == 65 else "nfe"
+        if evento == "inutilizacao":
+            url = f"{self.base_url}/{recurso}/inutilizacoes/{documento_id}/pdf"
+        else:
+            url = f"{self.base_url}/{recurso}/{documento_id}/cancelamento/pdf"
+        headers = {"Authorization": f"Bearer {token}"}
+        try:
+            async with httpx.AsyncClient() as client:
+                r = await client.get(url, headers=headers, timeout=15.0)
+        except Exception as e:
+            return False, {"erro": str(e)}
+        if r.status_code == 200:
+            return True, r.content
+        try:
+            body = r.json()
+        except Exception:
+            body = {"raw": r.text}
+        return False, {"status_code": r.status_code, **body}
+
     async def baixar_xml(self, documento_id: str, modelo: int = 65) -> Tuple[bool, Union[bytes, Dict[str, Any]]]:
         """Baixa o XML autorizado da NFC-e (modelo 65) ou NF-e (modelo 55). Recebe o id interno ACBr (nfc_xxx/nfe_xxx)."""
         try:
