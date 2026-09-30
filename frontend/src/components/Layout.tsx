@@ -1,26 +1,34 @@
 import { useEffect, useState } from 'react';
 import { Outlet, Navigate, useNavigate, Link, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Building2, FileText, Files, LogOut, Undo2, ShieldCheck, Gauge } from 'lucide-react';
+import { LayoutDashboard, Building2, FileText, Files, LogOut, Undo2, ShieldCheck, Gauge, ChevronLeft, ChevronRight } from 'lucide-react';
 import { isAuthenticated, removeToken } from '../lib/auth';
 import api from '../lib/api';
 
 type MeUser = { nome: string; email: string; is_admin?: boolean };
+
+// Chave de persistência por usuário. Cobre o caso de trocar de login no mesmo
+// browser sem carregar a preferência do usuário anterior.
+const storageKeyFor = (email: string) => `sidebar_collapsed_${email}`;
 
 export default function Layout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<MeUser | null>(null);
+  const [collapsed, setCollapsed] = useState<boolean>(false);
 
   useEffect(() => {
     if (!isAuthenticated()) {
       setLoading(false);
       return;
     }
-    
+
     api.get('/auth/me')
       .then(res => {
         setUser(res.data);
+        // Restaura preferência do menu recolhido pra este usuário.
+        const stored = localStorage.getItem(storageKeyFor(res.data.email));
+        setCollapsed(stored === 'true');
         setLoading(false);
       })
       .catch(() => {
@@ -28,6 +36,13 @@ export default function Layout() {
         setLoading(false);
       });
   }, []);
+
+  // Persiste mudanças no menu logo que o user está carregado.
+  useEffect(() => {
+    if (user) {
+      localStorage.setItem(storageKeyFor(user.email), String(collapsed));
+    }
+  }, [collapsed, user]);
 
   if (loading) {
     return <div className="min-h-screen bg-bg flex items-center justify-center font-bold text-muted">Carregando...</div>;
@@ -54,55 +69,71 @@ export default function Layout() {
   ];
   const navItems = allNavItems.filter(item => !item.adminOnly || user.is_admin);
 
+  const sidebarWidth = collapsed ? 'md:w-16' : 'md:w-64';
+
   return (
     <div className="min-h-screen bg-bg flex flex-col md:flex-row">
       {/* Sidebar */}
-      <aside className="w-full md:w-64 bg-card border-r border-line flex flex-col shrink-0">
-        <div className="p-6 border-b border-line">
-          <div className="text-xl font-extrabold text-i9 tracking-tight flex items-center gap-1">
-            i9<span className="text-gold">·</span><small className="text-ink font-bold">InnoNFe</small>
+      <aside className={`relative w-full ${sidebarWidth} bg-card border-r border-line flex flex-col shrink-0 transition-[width] duration-200`}>
+        {/* Botão redondo de recolher — na borda direita do aside, sempre visível */}
+        <button
+          onClick={() => setCollapsed(c => !c)}
+          className="hidden md:flex absolute top-6 -right-3 z-20 w-6 h-6 items-center justify-center rounded-full bg-card border border-line shadow-sm text-muted hover:text-i9 hover:border-i9 transition-colors"
+          title={collapsed ? 'Expandir o menu' : 'Recolher o menu'}
+        >
+          {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
+        </button>
+
+        <div className={`${collapsed ? 'px-3 py-6' : 'p-6'} border-b border-line`}>
+          <div className="text-xl font-extrabold text-i9 tracking-tight flex items-center gap-1 justify-center md:justify-start">
+            i9<span className="text-gold">·</span>
+            {!collapsed && <small className="text-ink font-bold">InnoNFe</small>}
           </div>
         </div>
-        
-        <nav className="flex-1 p-4 flex flex-col gap-1">
+
+        <nav className={`flex-1 ${collapsed ? 'p-2' : 'p-4'} flex flex-col gap-1`}>
           {navItems.map(item => {
             const isActive = location.pathname === item.path;
             return (
-              <Link 
-                key={item.path} 
+              <Link
+                key={item.path}
                 to={item.path}
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors ${isActive ? 'bg-i9-tint text-i9-dark' : 'text-muted hover:bg-line-soft hover:text-ink'}`}
+                title={collapsed ? item.name : undefined}
+                className={`flex items-center gap-3 ${collapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5'} rounded-lg text-sm font-semibold transition-colors ${isActive ? 'bg-i9-tint text-i9-dark' : 'text-muted hover:bg-line-soft hover:text-ink'}`}
               >
                 {item.icon}
-                {item.name}
+                {!collapsed && item.name}
               </Link>
             )
           })}
         </nav>
-        
-        <div className="p-4 border-t border-line">
-          <div className="flex items-center gap-3 mb-4 px-2">
-            <div className="w-8 h-8 rounded-full bg-i9-tint flex items-center justify-center text-i9 font-bold text-sm">
+
+        <div className={`${collapsed ? 'p-2' : 'p-4'} border-t border-line`}>
+          <div className={`flex items-center gap-3 mb-4 ${collapsed ? 'justify-center' : 'px-2'}`}>
+            <div className="w-8 h-8 rounded-full bg-i9-tint flex items-center justify-center text-i9 font-bold text-sm shrink-0" title={collapsed ? `${user.nome} — ${user.email}` : undefined}>
               {user.nome.charAt(0).toUpperCase()}
             </div>
-            <div className="overflow-hidden">
-              <div className="text-sm font-bold text-ink truncate">{user.nome}</div>
-              <div className="text-xs text-muted truncate">{user.email}</div>
-            </div>
+            {!collapsed && (
+              <div className="overflow-hidden">
+                <div className="text-sm font-bold text-ink truncate">{user.nome}</div>
+                <div className="text-xs text-muted truncate">{user.email}</div>
+              </div>
+            )}
           </div>
-          <button 
+          <button
             onClick={handleLogout}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm font-semibold text-warn hover:bg-warn-tint rounded-lg transition-colors"
+            title={collapsed ? 'Sair' : undefined}
+            className={`w-full flex items-center ${collapsed ? 'justify-center' : 'justify-center gap-2'} px-3 py-2 text-sm font-semibold text-warn hover:bg-warn-tint rounded-lg transition-colors`}
           >
             <LogOut size={16} />
-            Sair
+            {!collapsed && 'Sair'}
           </button>
         </div>
       </aside>
 
       {/* Main Content */}
       <main className="flex-1 overflow-auto p-4 md:p-8">
-        <div className="max-w-5xl mx-auto">
+        <div className="mx-auto w-full">
           <Outlet />
         </div>
       </main>
