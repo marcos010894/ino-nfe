@@ -70,6 +70,9 @@ export default function EmpresaForm() {
     bairro: '',
     cidade: '',
     uf: '',
+    // IBGE 7 dígitos — auto-populado via ViaCEP (`ibge`) ou BrasilAPI CNPJ.
+    // Sem isso o ACBr/SEFAZ rejeita emissão com cStat 271.
+    codigo_municipio: '',
     contato_telefone: '',
     contato_email: '',
     regime_tributario: 'Simples Nacional',
@@ -161,6 +164,7 @@ export default function EmpresaForm() {
             bairro: emp.bairro || '',
             cidade: emp.cidade || '',
             uf: emp.uf || '',
+            codigo_municipio: emp.codigo_municipio || '',
             contato_telefone: emp.contato_telefone || '',
             contato_email: emp.contato_email || '',
             regime_tributario: emp.regime_tributario || 'Simples Nacional',
@@ -260,6 +264,10 @@ export default function EmpresaForm() {
           bairro: data.bairro || prev.bairro,
           cidade: data.municipio || prev.cidade,
           uf: data.uf || prev.uf,
+          // IBGE 7 dígitos — sem isso o ACBr/SEFAZ rejeita (cStat 271).
+          codigo_municipio: (data.codigo_municipio_ibge?.toString()
+            || data.codigo_municipio?.toString()
+            || prev.codigo_municipio),
         }));
       }
     } catch (err) {
@@ -284,6 +292,8 @@ export default function EmpresaForm() {
             bairro: data.bairro || prev.bairro,
             cidade: data.localidade || prev.cidade,
             uf: data.uf || prev.uf,
+            // ViaCEP devolve `ibge` 7 dígitos — exigido pelo ACBr/SEFAZ (cStat 271).
+            codigo_municipio: (data.ibge?.toString() || prev.codigo_municipio),
           }));
         }
       }
@@ -342,6 +352,7 @@ export default function EmpresaForm() {
         bairro: formData.bairro || null,
         cidade: formData.cidade || null,
         uf: formData.uf || null,
+        codigo_municipio: formData.codigo_municipio || null,
         contato_telefone: formData.contato_telefone || null,
         contato_email: formData.contato_email || null,
         regime_tributario: formData.regime_tributario,

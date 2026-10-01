@@ -112,7 +112,10 @@ async def criar_empresa(emp_in: EmpresaCreate, session: Session = Depends(get_se
     
     # Sincronização inicial com ACBr (falhas de homologação são reportadas — sem simulação silenciosa)
     acbr_service = ACBrAPIService()
-    ok, res = await acbr_service.sincronizar_empresa_acbr(nova_empresa)
+    try:
+        ok, res = await acbr_service.sincronizar_empresa_acbr(nova_empresa)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     nova_empresa.acbr_sincronizado = ok
     if ok:
         nova_empresa.acbr_ultimo_status = res.get("motivo") or res.get("status") or "Sincronizado"
@@ -139,7 +142,10 @@ async def atualizar_empresa(empresa_id: int, emp_in: EmpresaUpdate, session: Ses
         
     # Sincronizar dados atualizados com ACBr (sem fallback simulado)
     acbr_service = ACBrAPIService()
-    ok, res = await acbr_service.sincronizar_empresa_acbr(empresa)
+    try:
+        ok, res = await acbr_service.sincronizar_empresa_acbr(empresa)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     empresa.acbr_sincronizado = ok
     if ok:
         empresa.acbr_ultimo_status = res.get("motivo") or res.get("status") or "Sincronizado"
@@ -235,7 +241,10 @@ async def sincronizar_acbr(empresa_id: int, session: Session = Depends(get_sessi
         raise HTTPException(status_code=404, detail="Empresa não encontrada.")
         
     acbr_service = ACBrAPIService()
-    ok_emp, res_emp = await acbr_service.sincronizar_empresa_acbr(empresa)
+    try:
+        ok_emp, res_emp = await acbr_service.sincronizar_empresa_acbr(empresa)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
 
     if ok_emp:
         status_msg = res_emp.get("motivo") or res_emp.get("status") or "Dados sincronizados"

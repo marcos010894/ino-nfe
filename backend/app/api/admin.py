@@ -529,7 +529,11 @@ async def criar_empresa_admin(
 
     # Sincroniza cadastral com ACBr — falha vira status, não bloqueia.
     acbr = ACBrAPIService()
-    ok, res = await acbr.sincronizar_empresa_acbr(empresa)
+    try:
+        ok, res = await acbr.sincronizar_empresa_acbr(empresa)
+    except ValueError as ve:
+        # Cadastro incompleto (ex: codigo_municipio ausente) — 400 com mensagem clara.
+        raise HTTPException(status_code=400, detail=str(ve))
     empresa.acbr_sincronizado = ok
     empresa.acbr_ultimo_status = (
         res.get("motivo") or res.get("status") or "Sincronizado"
@@ -608,7 +612,10 @@ async def atualizar_empresa_admin(
 
     # Sincroniza cadastral com ACBr
     acbr = ACBrAPIService()
-    ok, res = await acbr.sincronizar_empresa_acbr(empresa)
+    try:
+        ok, res = await acbr.sincronizar_empresa_acbr(empresa)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     empresa.acbr_sincronizado = ok
     empresa.acbr_ultimo_status = (
         res.get("motivo") or res.get("status") or "Sincronizado"
