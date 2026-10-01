@@ -16,7 +16,7 @@ from app.schemas.nota import (
     DevolucaoCreate, DevolucaoPreviewResponse, NotaReenviar,
 )
 from app.api.auth import get_current_user
-from app.api.integracao import _eh_denegacao, _eh_timeout_acbr
+from app.api.integracao import _eh_denegacao, _eh_timeout_acbr, _resolver_modelo_para_consulta
 from app.services.acbr_api import ACBrAPIService
 from app.services.xml_parser import parse_nfe_xml
 from app.services import exportador_notas
@@ -1427,26 +1427,24 @@ async def consultar_status_nota(
     current_user: Usuario = Depends(get_current_user)
 ):
     _verificar_empresa(empresa_id, session, current_user)
-    
+
     nota = session.get(Nota, nota_id)
     if not nota or nota.empresa_id != empresa_id:
         raise HTTPException(status_code=404, detail="Nota fiscal não encontrada.")
-        
+
     # Aceita processando (fila async normal) e pendente_consulta (timeout no envio,
     # destino incerto — SEFAZ pode ter recebido ou não). Terminais retornam como estão.
     if nota.status not in ("processando", "pendente_consulta"):
         return nota
 
-    # 1. Localizar o identificador que a ACBr aceita no path.
-    # GET /nfe/{id} exige o id interno da ACBr (`nfe_xxx`), NÃO a chave nem a referência
-    # do cliente. Passar chave/referência devolve 404 DfeNotFound e o polling nunca sai
-    # de "processando". Usar `nota.acbr_id`; só cai em referencia/chave como último recurso.
+    # 1. Localizar o identificador que a ACBr aceita.
+    # Ordem: acbr_id (`nfe_xxx`/`nfc_xxx`) > referencia (UUID do payload) > chave 44.
+    # consultar_documento (abaixo) sabe lidar com os 3 formatos quando o cnpj é passado.
     identificador = nota.acbr_id
     if not identificador and nota.payload_enviado:
         try:
-            payload_data = json.loads(nota.payload_enviado)
-            identificador = payload_data.get("referencia")
-        except Exception:
+            identificador = json.loads(nota.payload_enviado).get("referencia")
+        except (ValueError, TypeError):
             pass
     if not identificador:
         identificador = nota.chave_acesso
@@ -1454,28 +1452,54 @@ async def consultar_status_nota(
     if not identificador:
         raise HTTPException(status_code=400, detail="Referência da integradora não encontrada nesta nota.")
 
-    # 2. Consultar integradora
+    # 2. Consultar integradora com fallback por chave/referência + CNPJ.
+    # Fecha o caso em que o POST /nfe timeoutou guardando só a referencia UUID:
+    # a busca GET /nfe?cpf_cnpj&referencia resolve o id real da ACBr e dispara
+    # POST /nfe/{id}/sincronizar antes de consultar.
+    empresa = session.get(Empresa, nota.empresa_id) if nota.empresa_id else None
+    modelo_int = _resolver_modelo_para_consulta(nota)
     acbr_service = ACBrAPIService()
-    status, resposta = await acbr_service.consultar_status_nfe(identificador)
-    
-    # 3. Atualizar nota no banco. Aplica denegação (cStat 110/301/302) e mantém
-    # pendente_consulta se SEFAZ ainda não devolveu status definitivo.
+    ok, resposta = await acbr_service.consultar_documento(
+        identificador,
+        modelo=modelo_int,
+        cnpj=(empresa.cnpj if empresa else None),
+    )
+
+    # Sem dado útil da ACBr → mantém pendente_consulta pra próxima tentativa.
+    if not ok or _eh_timeout_acbr(resposta):
+        nota.resposta_integradora = json.dumps(resposta)
+        nota.atualizado_em = datetime.utcnow()
+        session.add(nota)
+        session.commit()
+        session.refresh(nota)
+        return nota
+
+    # Se consultar_documento resolveu o id real via busca por referencia/chave,
+    # grava em acbr_id — próximas consultas vão direto pelo id (sem re-listar).
+    if resposta.get("id") and resposta["id"] != nota.acbr_id:
+        nota.acbr_id = resposta["id"]
+
+    acbr_status = str(resposta.get("status") or "").lower()
     aut = resposta.get("autorizacao") or {}
     cstat = aut.get("codigo_status") or resposta.get("codigo_status")
 
     if _eh_denegacao(cstat):
         nota.status = "denegada"
-    elif status in ("autorizada", "rejeitada"):
-        nota.status = status
-    # senão: SEFAZ não deu veredito ainda — preserva pendente_consulta/processando.
+    elif acbr_status.startswith("autoriz"):
+        nota.status = "autorizada"
+        nota.chave_acesso = (
+            resposta.get("chave") or resposta.get("chaveAcesso") or nota.chave_acesso
+        )
+        if not nota.xml_url:
+            nota.xml_url = f"/empresas/{nota.empresa_id}/notas/{nota.id}/xml"
+        if not nota.pdf_url:
+            nota.pdf_url = f"/empresas/{nota.empresa_id}/notas/{nota.id}/pdf"
+    elif acbr_status.startswith("rejeit"):
+        nota.status = "rejeitada"
+    # senão: SEFAZ ainda não decidiu — mantém o status atual.
 
     nota.resposta_integradora = json.dumps(resposta)
     nota.atualizado_em = datetime.utcnow()
-
-    if nota.status == "autorizada":
-        nota.chave_acesso = resposta.get("chave") or resposta.get("chaveAcesso") or nota.chave_acesso
-        nota.numero = resposta.get("numero") or resposta.get("numeroNota") or nota.numero
-        nota.serie = resposta.get("serie") or nota.serie or 1
 
     session.add(nota)
     session.commit()
