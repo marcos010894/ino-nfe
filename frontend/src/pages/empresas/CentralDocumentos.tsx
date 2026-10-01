@@ -731,11 +731,12 @@ export default function CentralDocumentos() {
   };
 
   // ----- Navegação por mês (setas ← →) -----
+  // Usa preset 'este_mes' (mês fechado) porque ele respeita o periodoRef.
+  // 'este_mes_ate_agora' ignora o ref e sempre usa o mês atual → setas não navegavam.
   const setaEsquerda = () => {
-    // Ir pro mês anterior. Se estava em preset != este_mes, migra pra este_mes com ref no mês anterior.
     const proximoRef = new Date(periodoRef.getFullYear(), periodoRef.getMonth() - 1, 1);
     setPeriodoRef(proximoRef);
-    setPreset('este_mes_ate_agora');
+    setPreset('este_mes');
   };
   const setaDireita = () => {
     const proximoRef = new Date(periodoRef.getFullYear(), periodoRef.getMonth() + 1, 1);
@@ -743,7 +744,7 @@ export default function CentralDocumentos() {
     // Bloqueia avançar além do mês atual.
     if (proximoRef > primeiroDiaMes(hoje)) return;
     setPeriodoRef(proximoRef);
-    setPreset('este_mes_ate_agora');
+    setPreset('este_mes');
   };
   const desabilitaSetaDireita = periodoRef.getFullYear() === new Date().getFullYear()
     && periodoRef.getMonth() === new Date().getMonth();
