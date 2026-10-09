@@ -21,6 +21,13 @@ class Settings(BaseSettings):
     # local/dev pra não mandar email por acidente.
     envio_contador_cron_ativo: bool = False
 
+    # TTL do rascunho na tela EmitirNota (V14). Depois desse tempo, o rascunho é
+    # descartado pelo cron (job `rascunho_ttl`) e qualquer GET/PATCH/POST que
+    # referenciá-lo devolve 410 Gone. A barra azul do topo da tela usa esse
+    # mesmo valor para encolher. Menor que o TTL do JWT SSO (15 min) de propósito.
+    rascunho_ttl_minutos: int = 10
+    rascunho_ttl_job_ativo: bool = True
+
     class Config:
         env_file = ".env"
 

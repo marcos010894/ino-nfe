@@ -14,6 +14,7 @@ from app.models.empresa import Empresa
 from app.models.regra_fiscal import RegraFiscal
 from app.schemas.nota import NotaResponse, ReceberVendaPayload
 from app.api.auth import get_current_user
+from app.core.config import settings
 from app.core.security import create_access_token
 from app.services.acbr_api import ACBrAPIService
 from pydantic import BaseModel, Field
@@ -44,6 +45,36 @@ def _eh_denegacao(codigo_status: Optional[Any]) -> bool:
     if codigo_status is None:
         return False
     return str(codigo_status).strip() in CSTAT_DENEGACAO
+
+
+def _rascunho_expirado(nota: Nota) -> bool:
+    """True se a nota é rascunho e passou do TTL configurado.
+
+    Guard usado em GET/PATCH/POST que referenciam rascunho — fail-safe para
+    cobrir a janela entre dois ticks do cron `rascunho_ttl` (até 60s).
+    Rascunhos nunca "vivem" por mais que TTL + 60s na API.
+    """
+    if nota.status != "rascunho" or not nota.criado_em:
+        return False
+    idade = datetime.utcnow() - nota.criado_em
+    return idade > timedelta(minutes=settings.rascunho_ttl_minutos)
+
+
+def _descartar_rascunho_expirado(session: Session, nota: Nota) -> None:
+    """Deleta o rascunho vencido e levanta HTTP 410 Gone.
+
+    410 sinaliza expiração deliberada (diferente de 404 "nunca existiu") —
+    cliente pode retry inteligente (recriar venda) sem confundir com bug.
+    """
+    session.delete(nota)
+    session.commit()
+    raise HTTPException(
+        status_code=410,
+        detail=(
+            f"Rascunho expirado (TTL de {settings.rascunho_ttl_minutos} min). "
+            "Reenvie a venda pelo InnoSystem."
+        ),
+    )
 
 
 def _eh_timeout_acbr(resposta: Optional[Dict[str, Any]]) -> bool:
@@ -153,13 +184,14 @@ class NotaIntegracaoDetalhe(NotaIntegracaoResponse):
 
 
 class MudancaStatusNota(BaseModel):
-    """Resumo de uma nota que mudou de status DEPOIS de autorizada — hoje só
-    cancelamentos. Vai no bloco `mudancas_recentes` do GET /integracao/notas
+    """Resumo de uma nota cujo status virou terminal e ainda não foi informada
+    ao integrador. Vai no bloco `mudancas_recentes` do GET /integracao/notas
     quando o integrador passa `?com_mudancas=true`.
 
-    O integrador (InnoSystem) usa isso pra sincronizar o ERP sem consultar
-    nota-por-nota: enquanto o polling de rascunhos em andamento continua igual,
-    esse bloco piggyback informa cancelamentos ocorridos após a autorização.
+    Cobre: autorizada, cancelada, rejeitada, denegada, inutilizada. O integrador
+    (InnoSystem) usa isso pra sincronizar o ERP sem consultar nota-por-nota;
+    útil principalmente pros estados que o polling de rascunho não captura
+    (cancelamento/inutilização pós-autorização).
     """
     id: int
     numero: Optional[int] = None
@@ -167,9 +199,9 @@ class MudancaStatusNota(BaseModel):
     modelo: str
     chave_acesso: str = ""
     numero_venda: str = ""
-    status_atual: str  # "cancelada" hoje
+    status_atual: str  # autorizada | cancelada | rejeitada | denegada | inutilizada
     atualizado_em: datetime
-    motivo: str = ""  # justificativa do cancelamento (do evento SEFAZ)
+    motivo: str = ""  # justificativa (cancel/inut) ou motivo_status (rejeição)
 
 
 class NotasListagemResponse(BaseModel):
@@ -287,6 +319,15 @@ def _extrair_motivo_cancelamento(nota: Nota) -> str:
     return aut.get("motivo_status") or ""
 
 
+def _motivo_mudanca(nota: Nota) -> str:
+    """Motivo apropriado por status. String nunca null."""
+    if nota.status in {"rejeitada", "denegada"}:
+        rej = _extrair_rejeicao(_parse_json_safe(nota.resposta_integradora))
+        return rej.get("motivo") or ""
+    # cancelada / inutilizada / autorizada → justificativa ou motivo_status
+    return _extrair_motivo_cancelamento(nota)
+
+
 def _mudanca_para_response(nota: Nota) -> Dict[str, Any]:
     """Monta o item do bloco `mudancas_recentes`. String nunca null."""
     return {
@@ -298,7 +339,7 @@ def _mudanca_para_response(nota: Nota) -> Dict[str, Any]:
         "numero_venda": nota.numero_venda or "",
         "status_atual": nota.status,
         "atualizado_em": nota.atualizado_em,
-        "motivo": _extrair_motivo_cancelamento(nota),
+        "motivo": _motivo_mudanca(nota),
     }
 
 
@@ -820,6 +861,9 @@ async def obter_rascunho(
     if not rascunho:
         raise HTTPException(status_code=404, detail="Rascunho não encontrado.")
 
+    if _rascunho_expirado(rascunho):
+        _descartar_rascunho_expirado(session, rascunho)
+
     return rascunho
 
 
@@ -859,6 +903,9 @@ async def atualizar_endereco_rascunho(
 
     if not rascunho:
         raise HTTPException(status_code=404, detail="Rascunho não encontrado.")
+
+    if _rascunho_expirado(rascunho):
+        _descartar_rascunho_expirado(session, rascunho)
 
     if rascunho.status != "rascunho":
         raise HTTPException(
@@ -937,10 +984,11 @@ async def listar_notas_integracao(
         False,
         description=(
             "Se true, resposta muda pra {notas:[...], mudancas_recentes:[...]}. "
-            "O bloco mudancas_recentes traz notas do MESMO usuário que foram "
-            "canceladas depois de autorizadas e ainda não foram informadas — "
-            "cursor por nota via coluna interna. Sem esse param, resposta é o "
-            "array plano tradicional (retro-compat)."
+            "O bloco mudancas_recentes traz notas do MESMO usuário cujo status "
+            "virou terminal (autorizada, cancelada, rejeitada, denegada, "
+            "inutilizada) e ainda não foram informadas — cursor por nota via "
+            "coluna interna. Sem esse param, resposta é o array plano "
+            "tradicional (retro-compat)."
         ),
     ),
     usuario: Usuario = Depends(get_user_by_api_key),
@@ -954,9 +1002,10 @@ async def listar_notas_integracao(
       viraram nota autorizada). Retorna só os que existem e pertencem ao
       usuário; máximo 200 ids por chamada.
     - `?status=autorizada&limit=50` → notas recém autorizadas.
-    - `?com_mudancas=true` → adiciona bloco `mudancas_recentes` com
-      cancelamentos pós-autorização não notificados (piggyback: evita o
-      integrador consultar de novo nota já autorizada).
+    - `?com_mudancas=true` → adiciona bloco `mudancas_recentes` com notas
+      cujo status virou terminal (autorizada, cancelada, rejeitada, denegada,
+      inutilizada) e ainda não foram sinalizadas — piggyback: evita o
+      integrador consultar de novo nota-por-nota.
 
     Retorna status atual, chave, número, série, motivo de rejeição e URLs
     de XML/PDF. Ordenado por criado_em desc.
@@ -991,14 +1040,15 @@ async def listar_notas_integracao(
         return notas_lista
 
     # ---- Bloco piggyback ----
-    # Cancelamentos do MESMO usuário ainda não notificados. Idempotência via
-    # `notificado_em`: se a nota é re-cancelada (não acontece) ou o timestamp
-    # mudar por outro motivo, o filtro `atualizado_em > notificado_em` reinclui.
+    # Notas em status terminal ainda não notificadas. Idempotência via
+    # `notificado_em`: se o status mudar de novo (ex: rejeitada → reprocessada →
+    # autorizada) o timestamp `atualizado_em` avança e o filtro reinclui.
     # LIMIT 50 pra bounded payload — se acumular mais, próxima chamada colhe.
+    _STATUS_TERMINAIS = ("autorizada", "cancelada", "rejeitada", "denegada", "inutilizada")
     mudancas_query = (
         select(Nota)
         .where(Nota.usuario_id == usuario.id)
-        .where(Nota.status == "cancelada")
+        .where(Nota.status.in_(_STATUS_TERMINAIS))
         .where(
             or_(
                 Nota.notificado_em.is_(None),

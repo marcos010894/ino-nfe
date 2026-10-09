@@ -3,7 +3,7 @@ from fastapi.responses import StreamingResponse
 from sqlmodel import Session, select
 from typing import List, Optional
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 import io
 import httpx
 from app.models.database import get_session
@@ -17,6 +17,7 @@ from app.schemas.nota import (
 )
 from app.api.auth import get_current_user
 from app.api.integracao import _eh_denegacao, _eh_timeout_acbr, _resolver_modelo_para_consulta
+from app.core.config import settings
 from app.services.acbr_api import ACBrAPIService
 from app.services.xml_parser import parse_nfe_xml
 from app.services import exportador_notas
@@ -218,6 +219,21 @@ async def criar_e_transmitir_nota(
         nova_nota = session.get(Nota, nota_in.rascunho_id)
         if not nova_nota or nova_nota.usuario_id != current_user.id:
             raise HTTPException(status_code=404, detail="Rascunho não encontrado.")
+        # TTL — mesmo guard do /integracao/rascunhos/{id}. Fail-safe pra janela
+        # entre ticks do cron `rascunho_ttl` (até 60s). Operador clicou Emitir
+        # depois do rascunho ter expirado → 410 pra pedir reenvio no InnoSystem.
+        if (nova_nota.status == "rascunho"
+            and nova_nota.criado_em
+            and (datetime.utcnow() - nova_nota.criado_em) > timedelta(minutes=settings.rascunho_ttl_minutos)):
+            session.delete(nova_nota)
+            session.commit()
+            raise HTTPException(
+                status_code=410,
+                detail=(
+                    f"Rascunho expirou antes da emissão (TTL de {settings.rascunho_ttl_minutos} min). "
+                    "Reenvie a venda pelo InnoSystem."
+                ),
+            )
         nova_nota.empresa_id = empresa_id
         nova_nota.modelo = nota_in.modelo
         nova_nota.status = "processando"
@@ -1256,11 +1272,20 @@ def _parse_data_range(data_inicio: Optional[str], data_fim: Optional[str]) -> tu
     return ini, fim
 
 
+def _parse_modelos(modelos: Optional[str], modelo_legado: Optional[str]) -> list[str]:
+    """Aceita `modelos` CSV (ex: '55,65') ou o `modelo` singular legado. Retorna
+    lista de valores válidos. Vazio = sem filtro (todos os modelos).
+    """
+    bruto = modelos or modelo_legado or ""
+    valores = [v.strip() for v in bruto.split(",") if v.strip()]
+    return [v for v in valores if v in {"55", "65"}]
+
+
 def _filtrar_notas_periodo(
     session: Session,
     empresa_id: int,
     status: Optional[str],
-    modelo: Optional[str],
+    modelos: list[str],
     inicio: datetime,
     fim: datetime,
 ) -> list[Nota]:
@@ -1268,17 +1293,37 @@ def _filtrar_notas_periodo(
     query = select(Nota).where(Nota.empresa_id == empresa_id)
     if status:
         query = query.where(Nota.status == status)
-    if modelo:
-        query = query.where(Nota.modelo == modelo)
+    if modelos:
+        query = query.where(Nota.modelo.in_(modelos))
     notas = session.exec(query).all()
     return [n for n in notas if n.criado_em and inicio <= n.criado_em <= fim]
+
+
+def _status_a_incluir(
+    incluir_autorizadas: bool,
+    incluir_canceladas: bool,
+    incluir_inutilizadas: bool,
+) -> tuple[str, ...]:
+    """Status de nota que entram no ZIP/preview. Cada flag é opt-out."""
+    sts = []
+    if incluir_autorizadas:
+        sts.append("autorizada")
+    if incluir_canceladas:
+        sts.append("cancelada")
+    if incluir_inutilizadas:
+        sts.append("inutilizada")
+    return tuple(sts)
 
 
 @router.get("/exportar-preview")
 def preview_exportar_lote(
     empresa_id: int,
     status: Optional[str] = Query(None, description="Filtra status antes de contar."),
-    modelo: Optional[str] = Query(None, description="'65' ou '55' — só um tipo."),
+    modelos: Optional[str] = Query(None, description="CSV de modelos: '55', '65' ou '55,65'. Default = ambos."),
+    modelo: Optional[str] = Query(None, description="Legado singular; use `modelos` CSV."),
+    incluir_autorizadas: bool = Query(True, description="Se false, exclui autorizadas (frontend desmarcou NFC-e + NF-e)."),
+    incluir_canceladas: bool = Query(True, description="Se false, prévia zera canceladas."),
+    incluir_inutilizadas: bool = Query(True, description="Se false, prévia zera inutilizadas."),
     data_inicio: Optional[str] = Query(None, description="YYYY-MM-DD"),
     data_fim: Optional[str] = Query(None, description="YYYY-MM-DD"),
     session: Session = Depends(get_session),
@@ -1291,8 +1336,10 @@ def preview_exportar_lote(
     """
     empresa = _verificar_empresa(empresa_id, session, current_user)
     inicio, fim = _parse_data_range(data_inicio, data_fim)
-    notas = _filtrar_notas_periodo(session, empresa_id, status, modelo, inicio, fim)
-    notas_com_doc = [n for n in notas if n.status in ("autorizada", "cancelada", "inutilizada")]
+    mods = _parse_modelos(modelos, modelo)
+    notas = _filtrar_notas_periodo(session, empresa_id, status, mods, inicio, fim)
+    status_ok = _status_a_incluir(incluir_autorizadas, incluir_canceladas, incluir_inutilizadas)
+    notas_com_doc = [n for n in notas if n.status in status_ok]
     resumo = exportador_notas.resumir(empresa, notas_com_doc, inicio, fim)
     return {
         "empresa": {"id": empresa.id, "cnpj": empresa.cnpj, "nome": resumo.empresa_nome},
@@ -1315,7 +1362,11 @@ def preview_exportar_lote(
 async def exportar_notas_lote(
     empresa_id: int,
     status: Optional[str] = Query(None),
-    modelo: Optional[str] = Query(None),
+    modelos: Optional[str] = Query(None, description="CSV de modelos: '55', '65' ou '55,65'."),
+    modelo: Optional[str] = Query(None, description="Legado singular."),
+    incluir_autorizadas: bool = Query(True),
+    incluir_canceladas: bool = Query(True),
+    incluir_inutilizadas: bool = Query(True),
     data_inicio: Optional[str] = Query(None),
     data_fim: Optional[str] = Query(None),
     incluir: str = Query("ambos"),  # xml, pdf, ambos
@@ -1324,17 +1375,20 @@ async def exportar_notas_lote(
 ):
     """Baixa lote de XMLs+PDFs em ZIP organizado por pasta + RELATORIO.pdf.
 
-    V3.4: pastas `NFC-e/`, `NF-e/`, `Canceladas/` dentro do ZIP.
+    V3.4: pastas `NFC-e/`, `NF-e/`, `Canceladas/`, `Inutilizadas/` dentro do ZIP.
     V3.5: `RELATORIO.pdf` com resumo + tabela.
+    V4: multi-modelo via `modelos` + flags opcionais pra canceladas/inutilizadas.
     """
     empresa = _verificar_empresa(empresa_id, session, current_user)
     inicio, fim = _parse_data_range(data_inicio, data_fim)
-    notas = _filtrar_notas_periodo(session, empresa_id, status, modelo, inicio, fim)
-    notas_com_doc = [n for n in notas if n.status in ("autorizada", "cancelada")]
+    mods = _parse_modelos(modelos, modelo)
+    notas = _filtrar_notas_periodo(session, empresa_id, status, mods, inicio, fim)
+    status_ok = _status_a_incluir(incluir_autorizadas, incluir_canceladas, incluir_inutilizadas)
+    notas_com_doc = [n for n in notas if n.status in status_ok]
     if not notas_com_doc:
         raise HTTPException(
             status_code=400,
-            detail="Nenhuma nota fiscal autorizada ou cancelada encontrada no lote filtrado.",
+            detail="Nenhuma nota fiscal encontrada no lote filtrado.",
         )
     lote = await exportador_notas.preparar_lote(
         empresa, notas_com_doc, inicio, fim, incluir=incluir

@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle, CheckCircle2, Loader2, Lock, Mail, Pencil, Printer,
-  Trash2, XCircle, Copy, ShieldAlert, Download, Send,
+  XCircle, Copy, ShieldAlert, Download, Send, X, HelpCircle,
+  FolderOpen, ChevronUp, ChevronDown, ArrowUp, FileCheck2,
 } from 'lucide-react';
 import api from '../../lib/api';
 
@@ -19,6 +20,19 @@ import api from '../../lib/api';
  */
 
 const SENHA_TECNICA = '010894';
+
+// V14 — rascunho vive 10 min no servidor (ver backend/app/services/scheduler.py
+// `_job_expirar_rascunhos` e settings.rascunho_ttl_minutos). A barra azul do
+// topo encolhe seguindo o mesmo relógio: `(agora - criado_em)/TTL_MS`.
+const TTL_MS = 10 * 60 * 1000;
+
+// Força interpretação UTC quando a string vier sem Z/offset (datetime naive
+// do backend em prod — ver memória `project-innofiscal-datetime-utc-serialization-bug`).
+function parseUTC(s?: string | null): number {
+  if (!s) return 0;
+  const temTZ = /[Zz]$|[+-]\d{2}:?\d{2}$/.test(s);
+  return new Date(temTZ ? s : s + 'Z').getTime();
+}
 
 interface Empresa {
   id: number;
@@ -110,6 +124,36 @@ export default function EmitirNota() {
     const t = setTimeout(() => setToast(''), 2800);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // V14 — estados do fluxo "ticket" ---------------------------------------
+  // Operador escolhe modelo (NFC-e/NF-e) direto no ticket.
+  const [modeloEscolhido, setModeloEscolhido] = useState<'65' | '55' | null>(null);
+  // Modal "Fechar sem emitir?" (substitui o confirm() nativo).
+  const [modalDesistirAberto, setModalDesistirAberto] = useState<boolean>(false);
+  // Collapse "Ver prévia da nota ▾" pré-emissão
+  const [previaAberta, setPreviaAberta] = useState<boolean>(false);
+  // Collapse rodapé "Como funciona"
+  const [comoFuncionaAberto, setComoFuncionaAberto] = useState<boolean>(true);
+  const [pulsarRodape, setPulsarRodape] = useState<boolean>(false);
+  const scrollRetornoRef = useRef<number>(0);
+  // Barra de tempo — ms restantes recalculado a cada 500ms.
+  const [restanteMs, setRestanteMs] = useState<number>(TTL_MS);
+  const [tempoExpirado, setTempoExpirado] = useState<boolean>(false);
+  // URL blob do PDF real da ACBr (p/ preview iframe + print direto).
+  // Carregado só pós-emissão. Reutilizado por Ver prévia + Imprimir.
+  const [pdfBlobUrl, setPdfBlobUrl] = useState<string>('');
+  const [pdfLoading, setPdfLoading] = useState<boolean>(false);
+
+  // Edição inline da ficha da NF-e — operador preenche o que falta sem abrir
+  // o modal "Editar todos". Enviado via PATCH /endereco antes de emitir.
+  const [cpfEdit, setCpfEdit] = useState<string>('');
+  const [numeroEdit, setNumeroEdit] = useState<string>('');
+  useEffect(() => {
+    // Reseta ao trocar de rascunho.
+    setCpfEdit('');
+    setNumeroEdit('');
+    setModeloEscolhido(null);
+  }, [rascunho?.id]);
 
   // --- Carregamento inicial: empresas + rascunho (se houver) ---
   useEffect(() => {
@@ -226,16 +270,185 @@ export default function EmitirNota() {
     tentar(0);
   }
 
-  async function excluirRascunho() {
+  async function excluirRascunho(silencioso?: boolean) {
     if (!rascunho) return;
-    if (!confirm(`Excluir a venda ${rascunho.id}? Ela volta a ficar editável no InnoSystem.`)) return;
+    if (!silencioso && !confirm(`Excluir a venda ${rascunho.id}? Ela volta a ficar editável no InnoSystem.`)) return;
     try {
       await api.delete(`/integracao/rascunhos/${rascunho.id}`);
-      setToast('Venda devolvida ao InnoSystem.');
+      if (!silencioso) setToast('Venda devolvida ao InnoSystem.');
       setRascunho(null);
     } catch {
-      setToast('Falha ao excluir — verifique se você tem permissão.');
+      if (!silencioso) setToast('Falha ao excluir — verifique se você tem permissão.');
     }
+  }
+
+  // --- V14: fechamento de aba + postMessage pro InnoSystem ---------------
+  // Só funciona se a aba foi aberta via window.open() pelo InnoSystem.
+  // target="_blank" comum deixa window.opener=null e window.close() é bloqueado
+  // pelo browser → nesse caso só mostramos aviso Ctrl+W.
+  function fecharAba() {
+    try {
+      if (window.opener && !window.opener.closed && notaEmitida) {
+        window.opener.postMessage(
+          {
+            type: 'innofiscal:nota_emitida',
+            nota_id: notaEmitida.id,
+            chave: notaEmitida.chave_acesso || null,
+            numero: notaEmitida.numero || null,
+            serie: notaEmitida.serie || null,
+            modelo: notaEmitida.modelo || null,
+          },
+          '*' // InnoSystem valida origin do lado dele
+        );
+      }
+    } catch { /* opener pode estar null por COOP */ }
+    window.close();
+    // Fallback: se o browser não deixou fechar, avisa o operador.
+    setTimeout(() => {
+      if (!window.closed) {
+        setToast('Use o ✕ da aba ou Ctrl+W para fechar.');
+      }
+    }, 300);
+  }
+
+  // --- V14: TTL (barra de 10 min) ----------------------------------------
+  useEffect(() => {
+    if (!rascunho?.criado_em || notaEmitida || tempoExpirado) return;
+    const criado = parseUTC(rascunho.criado_em);
+    const tick = () => {
+      const passado = Date.now() - criado;
+      const restante = Math.max(0, TTL_MS - passado);
+      setRestanteMs(restante);
+      if (restante <= 0) {
+        setTempoExpirado(true);
+        excluirRascunho(true).finally(() => fecharAba());
+      }
+    };
+    tick();
+    const id = setInterval(tick, 500);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rascunho?.criado_em, notaEmitida, tempoExpirado]);
+
+  // --- V14: beforeunload — tenta deletar o rascunho se operador fechar
+  // antes de emitir ou desistir. Best-effort (fetch keepalive); se falhar,
+  // o cron de 1min + TTL de 10min no servidor varre.
+  useEffect(() => {
+    if (notaEmitida) return;
+    const handler = () => {
+      const id = rascunho?.id;
+      if (!id) return;
+      const token = localStorage.getItem('@inno:token');
+      const base = (import.meta as any).env?.VITE_API_URL || '';
+      try {
+        fetch(`${base}/integracao/rascunhos/${id}`, {
+          method: 'DELETE',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          keepalive: true,
+        });
+      } catch { /* best-effort */ }
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [rascunho?.id, notaEmitida]);
+
+  // --- V14: carrega PDF real da ACBr (blob URL reutilizado em prévia + print)
+  useEffect(() => {
+    if (!notaEmitida || !empresaId || etapa !== 'autorizada') return;
+    let cancelado = false;
+    let urlCriada = '';
+    setPdfLoading(true);
+    api.get(`/empresas/${empresaId}/notas/${notaEmitida.id}/pdf`, { responseType: 'blob' })
+      .then((res) => {
+        if (cancelado) return;
+        urlCriada = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+        setPdfBlobUrl(urlCriada);
+      })
+      .catch(() => { if (!cancelado) setToast('Falha ao carregar o PDF da nota.'); })
+      .finally(() => { if (!cancelado) setPdfLoading(false); });
+    return () => {
+      cancelado = true;
+      if (urlCriada) window.URL.revokeObjectURL(urlCriada);
+    };
+  }, [notaEmitida?.id, empresaId, etapa]);
+
+  // Imprime o PDF real: iframe oculto + print() do iframe. Browser abre o diálogo
+  // nativo de impressão com o PDF carregado — mesmo UX de clicar imprimir no Chrome.
+  function imprimirPdfReal() {
+    if (!pdfBlobUrl) {
+      setToast('Aguarde o PDF carregar…');
+      return;
+    }
+    // Reusa iframe se já existir pra evitar vazar vários
+    let iframe = document.getElementById('inno-print-iframe') as HTMLIFrameElement | null;
+    if (!iframe) {
+      iframe = document.createElement('iframe');
+      iframe.id = 'inno-print-iframe';
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      document.body.appendChild(iframe);
+    }
+    iframe.onload = () => {
+      try {
+        iframe!.contentWindow?.focus();
+        iframe!.contentWindow?.print();
+      } catch {
+        setToast('Não consegui abrir a impressão. Baixe o PDF e imprima pelo visualizador.');
+      }
+    };
+    iframe.src = pdfBlobUrl;
+  }
+
+  // --- V14: botão "? Dúvidas" rola pro rodapé + pulsa -------------------
+  function irParaDuvidas() {
+    scrollRetornoRef.current = window.scrollY;
+    setComoFuncionaAberto(true);
+    setTimeout(() => {
+      document.getElementById('como-funciona')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setPulsarRodape(true);
+      setTimeout(() => setPulsarRodape(false), 1600);
+    }, 60);
+  }
+  function voltarDoRodape() {
+    window.scrollTo({ top: scrollRetornoRef.current, behavior: 'smooth' });
+  }
+
+  // --- V14: antes de emitir NF-e, se operador digitou CPF/Número inline,
+  // salva no rascunho via PATCH + emite.
+  async function emitirComFichaPatch(modelo: '55' | '65') {
+    if (modelo === '55' && rascunho) {
+      const patches: Record<string, string> = {};
+      // CPF/CNPJ vai no cliente, não no endereço — PATCH /endereco só mexe em endereço.
+      // Para CPF, chamamos endpoint diferente ou atualizamos venda localmente.
+      // Como PATCH /endereco é o único hoje, só mandamos campos de endereço.
+      if (numeroEdit.trim()) patches.numero = numeroEdit.trim();
+      if (Object.keys(patches).length > 0) {
+        try {
+          const res = await api.patch(`/integracao/rascunhos/${rascunho.id}/endereco`, patches);
+          setRascunho(res.data);
+        } catch (e: any) {
+          setErroMsg(e?.response?.data?.detail || 'Falha ao salvar os dados antes de emitir.');
+          return;
+        }
+      }
+      // CPF inline — grava no json_venda localmente (operador escolheu completar aqui).
+      // Backend aceita o json_venda passado no POST /notas/, então sobrescrevemos.
+      if (cpfEdit.trim() && rascunho) {
+        try {
+          const venda = JSON.parse(rascunho.json_venda);
+          venda.cliente = venda.cliente || {};
+          const digito = cpfEdit.replace(/\D/g, '');
+          if (digito.length === 14) venda.cliente.cnpj = digito;
+          else venda.cliente.cpf = digito;
+          setRascunho({ ...rascunho, json_venda: JSON.stringify(venda) });
+        } catch { /* json corrompido já foi filtrado antes */ }
+      }
+    }
+    abrirPreview(modelo);
   }
 
   function abrirCadeado() {
@@ -254,6 +467,24 @@ export default function EmitirNota() {
       senhaRef.current?.focus();
     }
   }
+
+  // --- V14: checklist de dados por modelo (derivado da venda + edição inline) ---
+  const cliente = (venda?.cliente || {}) as any;
+  const endereco = (cliente.endereco || {}) as any;
+  const faltamNFe = useMemo<string[]>(() => {
+    const f: string[] = [];
+    const temCpfCnpj = !!(cliente.cpf || cliente.cnpj || cpfEdit.trim());
+    if (!temCpfCnpj) f.push('CPF ou CNPJ');
+    if (!endereco.numero && !numeroEdit.trim()) f.push('Número');
+    if (!endereco.logradouro) f.push('Rua');
+    if (!endereco.bairro) f.push('Bairro');
+    if (!endereco.cep) f.push('CEP');
+    if (!endereco.cidade || !endereco.uf) f.push('Cidade/UF');
+    return f;
+  }, [cliente, endereco, cpfEdit, numeroEdit]);
+  const faltamNFCe: string[] = [];  // NFC-e tolera consumidor anônimo
+  const TOTAL_CAMPOS_NFE = 8;        // Nome, CPF/CNPJ, IE, CEP, Rua, Número, Bairro, Cidade/UF
+  const prontosNFe = TOTAL_CAMPOS_NFE - faltamNFe.length - (cliente.nome ? 0 : 1);
 
   // --- Render helpers ---
   const empresaAtual = empresas.find((e) => String(e.id) === empresaId);
@@ -282,19 +513,7 @@ export default function EmitirNota() {
         </div>
       </header>
 
-      <main className="max-w-[1300px] mx-auto px-6 pt-6 pb-32">
-        {/* Título */}
-        <div className="mb-5">
-          <div className="inline-block text-[10px] font-bold uppercase tracking-widest text-i9 bg-i9-tint px-2 py-1 rounded mb-2">
-            Conferir e emitir
-          </div>
-          <h2 className="text-2xl font-extrabold tracking-tight">Emissão de Nota Fiscal</h2>
-          <p className="text-sm text-ink-soft max-w-[76ch] mt-1">
-            A venda chega pronta do InnoSystem e não pode ser alterada aqui. Confere, emite — ou
-            exclui e refaz na origem.
-          </p>
-        </div>
-
+      <main className="max-w-[1100px] mx-auto px-6 pt-6 pb-32">
         {/* Seletor de empresa (só relevante em multiempresa) */}
         {empresas.length > 1 && (
           <div className="mb-4 bg-card border border-line rounded-DEFAULT shadow p-3 flex items-center gap-3">
@@ -313,17 +532,10 @@ export default function EmitirNota() {
           </div>
         )}
 
-        {/* Faixa-trava: aviso "não editável" */}
+        {/* V14 — botão "? Dúvidas sobre esta tela" (acima do ticket, canto direito) */}
         {rascunho && !notaEmitida && (
-          <div className="mb-5 flex gap-3 items-start bg-gradient-to-r from-[#FFF9EC] to-[#FDF4E2] border-l-4 border-gold rounded-r-DEFAULT px-4 py-3">
-            <Lock size={18} className="text-gold flex-shrink-0 mt-0.5" />
-            <div className="text-[13px] text-[#7A4E06]">
-              <b className="font-extrabold block mb-0.5">Esta venda não pode ser editada aqui</b>
-              Produtos, valores e formas de pagamento vieram do InnoSystem. Divergência? {' '}
-              <button onClick={excluirRascunho} className="underline font-semibold hover:text-warn">
-                exclua esta venda
-              </button>{' '} — ela volta a ficar editável na origem.
-            </div>
+          <div className="flex justify-end mb-3">
+            <BotaoDuvidas onClick={irParaDuvidas} />
           </div>
         )}
 
@@ -349,141 +561,182 @@ export default function EmitirNota() {
           </div>
         )}
 
-        {/* --- Painel principal: conferir + emitir --- */}
-        {rascunho && venda && (
-          <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-6 items-start">
-            <div>
-              <div className="bg-card border border-line rounded-DEFAULT shadow p-6">
-                {/* Topo */}
-                <div className="flex justify-between items-start gap-4 mb-5">
-                  <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-muted mb-1">
-                      Venda #{rascunho.id} · recebida em {new Date(/[Zz]$|[+-]\d{2}:?\d{2}$/.test(rascunho.criado_em) ? rascunho.criado_em : rascunho.criado_em + 'Z').toLocaleString('pt-BR')}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-xl font-extrabold tracking-tight">Conferir e emitir</h3>
-                      <button
-                        onClick={() => setEditarEnderecoOpen(true)}
-                        disabled={!!notaEmitida}
-                        title="Editar endereço do cliente"
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-i9 hover:text-i9-dark hover:bg-i9-tint px-2 py-1 rounded-md disabled:opacity-40"
-                      >
-                        <Pencil size={13} /> Editar endereço
-                      </button>
-                    </div>
-                  </div>
+        {/* ===================== V14: PRÉ-EMISSÃO ===================== */}
+        {rascunho && venda && !notaEmitida && etapa !== 'transmitindo' && etapa !== 'processando' && etapa !== 'autorizada' && (
+          <div className="bg-card border border-line rounded-DEFAULT shadow overflow-hidden">
+            {/* V14 — barra azul do tempo (topo do card, encolhe; âmbar no último minuto) */}
+            <BarraTempo
+              restanteMs={restanteMs}
+              totalMs={TTL_MS}
+              pausado={tempoExpirado}
+            />
+
+            {/* Topo picotado — ticket */}
+            <TicketHeader
+              venda={venda}
+              rascunho={rascunho}
+              onDesistir={() => setModalDesistirAberto(true)}
+            />
+
+            <div className="px-6 pb-6">
+              {/* Subtítulo: data + resumo + ver itens */}
+              <ResumoVenda rascunho={rascunho} venda={venda} />
+
+              {/* QUAL NOTA EMITIR? */}
+              <div className="mt-5">
+                <div className="text-[11px] font-bold uppercase tracking-widest text-muted mb-3">
+                  Qual nota emitir?
                 </div>
-
-                {/* Destinatário */}
-                <ClienteCard cliente={venda.cliente} />
-
-                {/* Lista de itens */}
-                <div className="border-t border-line">
-                  {(venda.itens || []).map((it: any, i: number) => (
-                    <div key={i} className="grid grid-cols-[auto_1fr_auto] gap-4 py-3 border-b border-line items-baseline">
-                      <span className="text-xs text-muted font-mono">{i + 1}</span>
-                      <div>
-                        <div className="font-semibold text-sm leading-snug">
-                          {(it.nome || it.descricao || 'Item sem nome').toString()}
-                        </div>
-                        <div className="text-xs text-muted mt-0.5">
-                          {it.codigo && <>Código {it.codigo} · </>}
-                          {it.quantidade} {it.unidade || 'UN'} × R$ {fmtMoeda(Number(it.valor_unitario || 0))}
-                        </div>
-                      </div>
-                      <span className="font-mono text-sm">
-                        {fmtMoeda(Number(it.quantidade || 0) * Number(it.valor_unitario || 0))}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Totais — unit já vem LÍQUIDO do InnoSystem, desconto é decorativo */}
-                {(() => {
-                  const somaItens = (venda.itens || []).reduce(
-                    (s: number, it: any) => s + Number(it.quantidade || 0) * Number(it.valor_unitario || 0),
-                    0
-                  );
-                  const descontoInfo = Number(venda.desconto || 0);
-                  return (
-                    <div className="py-4 space-y-1.5">
-                      <LinhaTotal rotulo="Soma dos produtos" valor={somaItens} />
-                      {descontoInfo > 0 && (
-                        <div className="flex justify-between text-xs text-muted">
-                          <span>Desconto (informativo — já aplicado nos preços)</span>
-                          <span>R$ {fmtMoeda(descontoInfo)}</span>
-                        </div>
-                      )}
-                      {(venda.pagamentos || []).map((p: any, i: number) => (
-                        <LinhaTotal key={i} rotulo={`Pagamento · ${labelPagamento(p.meio_pagamento)}`} valor={Number(p.valor || 0)} />
-                      ))}
-                      <div className="flex justify-between items-baseline pt-3 border-t-2 border-ink mt-2">
-                        <span className="font-extrabold text-base">Total da nota</span>
-                        <b className="text-3xl font-extrabold tracking-tight">R$ {fmtMoeda(somaItens)}</b>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* Botões — NFC-e só aparece se empresa tem CSC cadastrado (evita
-                    ConfigNfceNotFound/cStat 464 na SEFAZ). Sem CSC, só NF-e. */}
-                <div className={`grid grid-cols-1 gap-3 mt-5 ${empresaAtual?.has_csc_token ? 'sm:grid-cols-[1.35fr_1fr]' : ''}`}>
+                <div className={`grid grid-cols-1 gap-3 ${empresaAtual?.has_csc_token ? 'sm:grid-cols-2' : ''}`}>
                   {empresaAtual?.has_csc_token && (
-                    <BotaoEmitir
-                      disabled={etapa === 'transmitindo' || etapa === 'processando' || !!notaEmitida}
-                      onClick={() => abrirPreview('65')}
-                      primaria
-                      titulo="Emitir NFC-e"
-                      sub="Cupom para o consumidor · modelo 65"
+                    <CardNota
+                      modelo="nfce"
+                      titulo="NFC-e"
+                      descricao="Cupom para consumidor final"
+                      sugerido
+                      faltam={faltamNFCe}
+                      selecionado={modeloEscolhido === '65' || modeloEscolhido === null}
+                      onClick={() => setModeloEscolhido('65')}
                     />
                   )}
-                  <BotaoEmitir
-                    disabled={etapa === 'transmitindo' || etapa === 'processando' || !!notaEmitida}
-                    onClick={() => abrirPreview('55')}
-                    primaria={!empresaAtual?.has_csc_token}
-                    titulo="Emitir NF-e"
-                    sub="Nota modelo 55"
+                  <CardNota
+                    modelo="nfe"
+                    titulo="NF-e"
+                    descricao="Nota completa, com dados do cliente"
+                    sugerido={!empresaAtual?.has_csc_token}
+                    faltam={faltamNFe}
+                    selecionado={
+                      modeloEscolhido === '55' ||
+                      (!empresaAtual?.has_csc_token && modeloEscolhido === null)
+                    }
+                    onClick={() => setModeloEscolhido('55')}
                   />
-                </div>
-
-                {/* Rodapé painel */}
-                <div className="flex justify-between items-center gap-3 mt-5 pt-4 border-t border-line flex-wrap">
-                  <button
-                    onClick={excluirRascunho}
-                    disabled={!!notaEmitida}
-                    className="inline-flex items-center gap-2 text-sm font-semibold text-warn px-3 py-2 rounded-lg border border-warn/30 hover:bg-warn-tint disabled:opacity-40"
-                  >
-                    <Trash2 size={14} /> Excluir venda e refazer no InnoSystem
-                  </button>
                 </div>
               </div>
 
-              {/* Resultado embaixo */}
-              <div className="mt-5">
-                {etapa === 'transmitindo' && <ResultadoTransmitindo />}
-                {etapa === 'processando' && <ResultadoProcessando active={pollingActive} />}
-                {etapa === 'autorizada' && notaEmitida && (
-                  <ResultadoAutorizada nota={notaEmitida} />
-                )}
-                {etapa === 'rejeitada' && (
-                  <ResultadoRejeitada motivo={rej.motivo} cstat={rej.cstat} onExcluir={excluirRascunho} />
-                )}
-                {etapa === 'invalidada' && (
-                  <ResultadoInvalidada erro={erroMsg} onExcluir={excluirRascunho} />
+              {/* Ficha da cliente — aparece quando NF-e selecionada */}
+              {(modeloEscolhido === '55' ||
+                (!empresaAtual?.has_csc_token && modeloEscolhido !== '65')) && (
+                <FichaCliente
+                  venda={venda}
+                  cpfEdit={cpfEdit}
+                  numeroEdit={numeroEdit}
+                  onCpfChange={setCpfEdit}
+                  onNumeroChange={setNumeroEdit}
+                  totalCampos={TOTAL_CAMPOS_NFE}
+                  prontos={prontosNFe}
+                  onEditarTudo={() => setEditarEnderecoOpen(true)}
+                />
+              )}
+
+              {/* Botão emitir */}
+              {(() => {
+                const modeloEfetivo: '65' | '55' =
+                  modeloEscolhido || (empresaAtual?.has_csc_token ? '65' : '55');
+                const faltam = modeloEfetivo === '55' ? faltamNFe : faltamNFCe;
+                const label = modeloEfetivo === '55' ? 'NF-e' : 'NFC-e';
+                const disabled = faltam.length > 0;
+                return (
+                  <div className="mt-5">
+                    {disabled ? (
+                      <div className="w-full py-5 rounded-lg bg-line-soft text-ink-soft text-center font-extrabold text-base">
+                        Complete {faltam.length} dado{faltam.length > 1 ? 's' : ''} para emitir a {label}
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => emitirComFichaPatch(modeloEfetivo)}
+                        className="w-full py-5 rounded-lg bg-i9 hover:bg-i9-dark text-white font-extrabold text-base flex items-center justify-center gap-2 shadow-lg active:translate-y-px"
+                      >
+                        Emitir {label}
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/15 border border-white/20">
+                          Enter
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Ver prévia da nota ▾ — mockup de como vai sair */}
+              <div className="mt-5 pt-4 border-t border-dashed border-line">
+                <button
+                  onClick={() => setPreviaAberta((v) => !v)}
+                  className="inline-flex items-center gap-1 text-sm font-semibold text-ink-soft hover:text-ink"
+                >
+                  Ver prévia da nota
+                  {previaAberta ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                </button>
+                {previaAberta && (
+                  <div className="mt-3">
+                    <PreviewArea
+                      autorizada={false}
+                      nota={null}
+                      empresa={empresaAtual}
+                      venda={venda}
+                      valorTotal={rascunho.valor_total}
+                    />
+                  </div>
                 )}
               </div>
             </div>
+          </div>
+        )}
 
-            {/* Preview HTML real do documento — toggle 65/55 */}
-            <aside className="hidden lg:block">
-              <PreviewArea
-                autorizada={etapa === 'autorizada'}
-                nota={notaEmitida}
-                empresa={empresaAtual}
-                venda={venda}
-                valorTotal={rascunho.valor_total}
-              />
-            </aside>
+        {/* ===================== Resultado da emissão ===================== */}
+        {etapa === 'transmitindo' && (
+          <div className="mt-4"><ResultadoTransmitindo /></div>
+        )}
+        {etapa === 'processando' && (
+          <div className="mt-4"><ResultadoProcessando active={pollingActive} /></div>
+        )}
+        {etapa === 'autorizada' && notaEmitida && venda && (
+          <ResultadoAutorizada
+            nota={notaEmitida}
+            venda={venda}
+            pdfBlobUrl={pdfBlobUrl}
+            pdfLoading={pdfLoading}
+            onBaixarPdf={async () => {
+              try {
+                const res = await api.get(
+                  `/empresas/${empresaId}/notas/${notaEmitida.id}/pdf`,
+                  { responseType: 'blob' }
+                );
+                const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+                window.open(url, '_blank');
+              } catch {
+                setToast('Falha ao baixar o PDF da nota.');
+              }
+            }}
+            onImprimir={imprimirPdfReal}
+            onVerDocumentos={() => (window.location.href = '/documentos')}
+            onBaixarXml={async () => {
+              try {
+                const res = await api.get(
+                  `/empresas/${empresaId}/notas/${notaEmitida.id}/xml`,
+                  { responseType: 'blob' }
+                );
+                const url = window.URL.createObjectURL(new Blob([res.data]));
+                const a = document.createElement('a');
+                a.href = url;
+                a.setAttribute('download', `${notaEmitida.chave_acesso || `nota-${notaEmitida.id}`}.xml`);
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+              } catch {
+                setToast('Falha ao baixar o XML da nota.');
+              }
+            }}
+            onConcluir={fecharAba}
+          />
+        )}
+        {etapa === 'rejeitada' && (
+          <div className="mt-4">
+            <ResultadoRejeitada motivo={rej.motivo} cstat={rej.cstat} onExcluir={() => excluirRascunho()} />
+          </div>
+        )}
+        {etapa === 'invalidada' && (
+          <div className="mt-4">
+            <ResultadoInvalidada erro={erroMsg} onExcluir={() => excluirRascunho()} />
           </div>
         )}
 
@@ -491,6 +744,16 @@ export default function EmitirNota() {
           <div className="mt-4 bg-warn-tint border border-warn/30 text-warn text-sm p-3 rounded-DEFAULT flex items-start gap-2">
             <AlertCircle size={14} className="mt-0.5" /><span>{erroMsg}</span>
           </div>
+        )}
+
+        {/* V14 — Rodapé "Como funciona esta tela" (sempre renderizado; âncora Dúvidas) */}
+        {rascunho && (
+          <ComoFunciona
+            aberto={comoFuncionaAberto}
+            onToggle={() => setComoFuncionaAberto((v) => !v)}
+            onVoltar={voltarDoRodape}
+            pulsar={pulsarRodape}
+          />
         )}
       </main>
 
@@ -668,6 +931,19 @@ export default function EmitirNota() {
         />
       )}
 
+      {/* V14 — Modal "Fechar sem emitir a nota?" (substitui o confirm nativo) */}
+      {modalDesistirAberto && rascunho && (
+        <ModalDesistir
+          vendaId={rascunho.id}
+          onVoltar={() => setModalDesistirAberto(false)}
+          onConfirmar={async () => {
+            setModalDesistirAberto(false);
+            await excluirRascunho(true);
+            fecharAba();
+          }}
+        />
+      )}
+
       {/* Toast */}
       {toast && (
         <div className="fixed left-1/2 -translate-x-1/2 bottom-20 z-[130] bg-ink text-white px-5 py-3 rounded-DEFAULT text-sm shadow-2xl">
@@ -685,50 +961,7 @@ function AlertCircle(props: any) {
   return <AlertTriangle {...props} />;
 }
 
-function ClienteCard({ cliente }: { cliente: any }) {
-  if (!cliente) {
-    return (
-      <div className="bg-i9-tint rounded-lg p-4 mb-4 text-sm text-ink-soft italic">
-        Consumidor não identificado (venda anônima).
-      </div>
-    );
-  }
-  const end = cliente.endereco || {};
-  return (
-    <div className="bg-i9-tint rounded-lg p-4 mb-4 flex justify-between items-start gap-4 flex-wrap">
-      <div>
-        <div className="text-[10px] font-bold uppercase tracking-wider text-muted mb-0.5">Destinatário</div>
-        <strong className="text-base font-extrabold">{cliente.nome || '—'}</strong>
-        {(end.logradouro || end.cidade) && (
-          <div className="text-xs text-ink-soft mt-1">
-            {[end.logradouro, end.numero].filter(Boolean).join(', ')}
-            {end.bairro && ` · ${end.bairro}`}
-            {end.cidade && ` · ${end.cidade}/${(end.uf || '').toUpperCase()}`}
-            {end.cep && ` · CEP ${end.cep}`}
-          </div>
-        )}
-        {cliente.email && (
-          <div className="inline-flex items-center gap-1.5 text-xs text-i9-dark mt-1.5">
-            <Mail size={12} /> {cliente.email}
-          </div>
-        )}
-      </div>
-      <div className="font-mono text-xs text-i9-dark whitespace-nowrap">
-        {cliente.cpf && <>CPF {cliente.cpf}</>}
-        {cliente.cnpj && <>CNPJ {cliente.cnpj}</>}
-      </div>
-    </div>
-  );
-}
-
-function LinhaTotal({ rotulo, valor }: { rotulo: string; valor: number }) {
-  return (
-    <div className="flex justify-between text-sm text-ink-soft">
-      <span>{rotulo}</span>
-      <span className="font-mono">R$ {fmtMoeda(valor)}</span>
-    </div>
-  );
-}
+// (ClienteCard e LinhaTotal removidos no V14 — ficha substitui + totais ficam na prévia)
 
 // ---------------------------------------------------------------------------
 // Modal de edição do endereço do cliente do rascunho.
@@ -979,23 +1212,7 @@ function EditarEnderecoModal({
   );
 }
 
-function BotaoEmitir({ disabled, onClick, primaria, titulo, sub }: any) {
-  return (
-    <button
-      disabled={disabled}
-      onClick={onClick}
-      className={
-        'flex flex-col items-center justify-center gap-0.5 font-extrabold rounded-lg py-4 px-4 transition-all disabled:opacity-40 disabled:cursor-not-allowed ' +
-        (primaria
-          ? 'bg-i9 text-white shadow-lg hover:bg-i9-dark active:translate-y-px'
-          : 'bg-white text-i9 border-[1.5px] border-line hover:border-i9 hover:bg-i9-tint')
-      }
-    >
-      <span className="text-base">{titulo}</span>
-      <small className="font-medium text-[11px] opacity-70 tracking-normal">{sub}</small>
-    </button>
-  );
-}
+// (BotaoEmitir removido no V14 — botão único inline no painel)
 
 function ResultadoTransmitindo() {
   const passos = [
@@ -1030,36 +1247,186 @@ function ResultadoProcessando({ active }: { active: boolean }) {
   );
 }
 
-function ResultadoAutorizada({ nota }: { nota: Rascunho }) {
+// V14 — Resultado autorizada: check gigante, badges, 3 tiles grandes (PDF /
+// Imprimir / Ver em Documentos) + XML discreto + WhatsApp "em breve" + banner
+// "Pronto! Pode fechar esta aba." com fechamento real da aba.
+function ResultadoAutorizada({
+  nota, venda, pdfBlobUrl, pdfLoading, onBaixarPdf, onImprimir, onVerDocumentos, onBaixarXml, onConcluir,
+}: {
+  nota: Rascunho;
+  venda: any;
+  pdfBlobUrl: string;
+  pdfLoading: boolean;
+  onBaixarPdf: () => void;
+  onImprimir: () => void;
+  onVerDocumentos: () => void;
+  onBaixarXml: () => void;
+  onConcluir: () => void;
+}) {
+  const [previaAberta, setPreviaAberta] = useState<boolean>(false);
   const chave = nota.chave_acesso || '';
+  const tipoLabel = nota.modelo === '55' ? 'NF-e' : 'NFC-e';
+  const hora = (() => {
+    const t = parseUTC(nota.criado_em) || Date.now();
+    return new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  })();
+  const totalCupom = (venda?.itens || []).reduce(
+    (s: number, it: any) => s + Number(it.quantidade || 0) * Number(it.valor_unitario || 0),
+    0
+  );
+  const nomeCliente = (venda?.cliente?.nome || 'Consumidor').toString();
+
   return (
-    <div className="bg-ok-tint border border-ok/30 rounded-DEFAULT p-5">
-      <h4 className="text-lg font-extrabold tracking-tight text-ok mb-1 inline-flex items-center gap-2">
-        <CheckCircle2 size={20} /> {nota.modelo === '55' ? 'NF-e' : 'NFC-e'} autorizada
-      </h4>
-      <p className="text-sm text-ink-soft mb-3">
-        Nota {nota.numero} · série {nota.serie} · autorizada pela SEFAZ.
-      </p>
-      {chave && (
-        <div className="bg-white/70 rounded-lg p-3">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-muted mb-1">Chave de acesso</div>
-          <div className="font-mono text-xs tracking-wider break-all">{agrupar(chave)}</div>
+    <div className="mt-4 bg-card border border-line rounded-DEFAULT shadow p-8">
+      {/* Cabeçalho — check + título */}
+      <div className="text-center">
+        <div className="mx-auto w-16 h-16 rounded-full bg-ok grid place-items-center shadow-lg">
+          <CheckCircle2 size={34} className="text-white" />
         </div>
-      )}
-      <div className="flex gap-2 flex-wrap mt-4">
-        <a href={`/documentos`} className="inline-flex items-center gap-1.5 bg-white text-ink px-3 py-2 rounded-lg text-sm font-semibold shadow-sm hover:shadow-md">
-          Ir para Central de Documentos
-        </a>
-        {chave && (
+        <h3 className="text-2xl font-extrabold tracking-tight mt-3">
+          {tipoLabel} nº {nota.numero} autorizada
+        </h3>
+        <div className="text-sm text-ink-soft mt-1">
+          Venda #{nota.id} · {nomeCliente} · <b className="text-ink">R$ {fmtMoeda(totalCupom)}</b>
+        </div>
+        <div className="flex justify-center gap-2 flex-wrap mt-3">
+          <span className="inline-flex items-center gap-1 bg-ok-tint text-ok text-xs font-bold px-2.5 py-1 rounded-full">
+            <CheckCircle2 size={12} /> Válida na SEFAZ
+          </span>
+          <span className="inline-flex items-center text-xs font-semibold bg-bg text-ink-soft px-2.5 py-1 rounded-full">
+            hoje {hora}
+          </span>
+          {nota.serie && (
+            <span className="inline-flex items-center text-xs font-semibold bg-bg text-ink-soft px-2.5 py-1 rounded-full">
+              série {nota.serie}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* "E AGORA?" + 3 tiles */}
+      <div className="text-center text-[11px] font-bold uppercase tracking-widest text-muted mt-7 mb-3">
+        E agora?
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <TileAcao icone={<Download size={28} className="text-[#C85A5A]" />} iconeBg="bg-[#FBE9E9]"
+          titulo="Baixar PDF" sub="O cupom em arquivo, para guardar ou enviar"
+          onClick={onBaixarPdf} />
+        <TileAcao icone={<Printer size={28} />} iconeBg="bg-bg"
+          titulo="Imprimir" sub="Abre o cupom pronto para a impressora"
+          onClick={onImprimir} />
+        <TileAcao icone={<FolderOpen size={28} className="text-white" />} iconeBg="bg-i9"
+          titulo="Ver em Documentos" sub="Onde esta nota fica guardada daqui para frente"
+          destaque link="Documentos › NFC-e emitidas"
+          onClick={onVerDocumentos} />
+      </div>
+
+      {/* Nota opcional + XML + WhatsApp (em breve) */}
+      <div className="mt-5 bg-bg border border-dashed border-line rounded-DEFAULT p-3 flex items-center justify-between gap-3 flex-wrap text-sm">
+        <div className="flex items-center gap-2 text-ink-soft">
+          <span>💡</span>
+          A nota já está válida. Esses passos são opcionais: você pode fazer depois, direto em Documentos.
+        </div>
+        <div className="flex items-center gap-3 text-sm">
+          <span className="text-muted">Também:</span>
+          <button onClick={onBaixarXml} className="text-i9 hover:text-i9-dark font-semibold underline-offset-2 hover:underline">
+            baixar XML
+          </button>
+          <span className="inline-flex items-center gap-1 text-muted">
+            enviar por WhatsApp
+            <span className="text-[9px] font-bold uppercase tracking-wider bg-line-soft text-muted px-1.5 py-0.5 rounded">
+              em breve
+            </span>
+          </span>
+        </div>
+      </div>
+
+      {/* Chave + copiar (abaixo, menor) */}
+      {chave && (
+        <div className="mt-4 flex items-center justify-between gap-3 bg-bg rounded-lg p-3 text-xs">
+          <div>
+            <div className="font-bold uppercase tracking-wider text-[10px] text-muted mb-0.5">
+              Chave de acesso
+            </div>
+            <div className="font-mono tracking-wider break-all">{agrupar(chave)}</div>
+          </div>
           <button
             onClick={() => navigator.clipboard?.writeText(chave)}
-            className="inline-flex items-center gap-1.5 bg-white text-ink px-3 py-2 rounded-lg text-sm font-semibold shadow-sm hover:shadow-md"
+            className="inline-flex items-center gap-1 bg-white text-ink border border-line px-2.5 py-1.5 rounded-md hover:bg-bg"
           >
-            <Copy size={14} /> Copiar chave
+            <Copy size={12} /> copiar
           </button>
+        </div>
+      )}
+
+      {/* Ver nota — iframe com o PDF real da ACBr */}
+      <div className="mt-5 pt-4 border-t border-dashed border-line">
+        <button
+          onClick={() => setPreviaAberta((v) => !v)}
+          disabled={pdfLoading && !pdfBlobUrl}
+          className="inline-flex items-center gap-1 text-sm font-semibold text-ink-soft hover:text-ink disabled:opacity-50"
+        >
+          {pdfLoading && !pdfBlobUrl ? 'Carregando prévia da nota…' : 'Ver nota'}
+          {previaAberta ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+        </button>
+        {previaAberta && pdfBlobUrl && (
+          <div className="mt-3 border border-line rounded-DEFAULT overflow-hidden bg-bg">
+            <iframe
+              src={pdfBlobUrl}
+              title="Prévia da nota"
+              className="w-full h-[600px]"
+              style={{ border: 'none' }}
+            />
+          </div>
         )}
       </div>
+
+      {/* Banner "Pronto! Pode fechar esta aba." */}
+      <div className="mt-6 bg-i9-tint border border-i9/20 rounded-DEFAULT p-4 flex items-center gap-3 flex-wrap">
+        <div className="w-10 h-10 rounded-xl bg-white grid place-items-center text-i9 flex-shrink-0">
+          <FolderOpen size={20} />
+        </div>
+        <div className="flex-1 min-w-[220px]">
+          <b className="block text-sm text-ink">Pronto! A nota está emitida. Pode fechar esta aba.</b>
+          <span className="text-xs text-ink-soft">
+            O InnoSystem continua aberto na aba ao lado.
+          </span>
+        </div>
+        <button
+          onClick={onConcluir}
+          className="inline-flex items-center gap-1.5 bg-i9 hover:bg-i9-dark text-white font-extrabold text-sm px-4 py-2.5 rounded-lg"
+        >
+          <CheckCircle2 size={14} /> Concluir e fechar aba
+        </button>
+      </div>
     </div>
+  );
+}
+
+function TileAcao({ icone, iconeBg, titulo, sub, destaque, link, onClick }: {
+  icone: any; iconeBg: string; titulo: string; sub: string;
+  destaque?: boolean; link?: string; onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`text-left p-4 rounded-lg border transition-all active:translate-y-px ${
+        destaque
+          ? 'bg-i9-tint border-i9/30 hover:border-i9'
+          : 'bg-white border-line hover:border-i9 hover:bg-i9-tint/30'
+      }`}
+    >
+      <div className={`w-12 h-12 rounded-xl grid place-items-center mb-3 ${iconeBg}`}>
+        {icone}
+      </div>
+      <div className="font-extrabold text-base">{titulo}</div>
+      <div className="text-xs text-ink-soft mt-0.5">{sub}</div>
+      {link && (
+        <span className="inline-block mt-2 text-[11px] font-bold text-i9 bg-white border border-i9/30 rounded px-2 py-0.5">
+          {link}
+        </span>
+      )}
+    </button>
   );
 }
 
@@ -1458,6 +1825,7 @@ function MiniQR() {
   return <svg viewBox={`0 0 ${s} ${s}`} width={68} height={68} fill="#111">{cels}</svg>;
 }
 
+
 function labelPagamento(cod: string): string {
   const map: Record<string, string> = {
     '01': 'Dinheiro', '02': 'Cheque', '03': 'Crédito', '04': 'Débito', '05': 'Crédito Loja',
@@ -1611,3 +1979,480 @@ function getIn(rawJson: string, path: (string | number)[]) {
   }
 }
 function check(ok: boolean, detalhe?: string) { return { ok, detalhe: detalhe || (ok ? 'OK' : 'Verificar') }; }
+
+// ==================== V14: componentes novos ====================
+
+// Barra fina DENTRO do card do ticket (topo do painel). Encolhe conforme o
+// tempo passa; vira âmbar no último minuto. Pausada = não desenha nada.
+function BarraTempo({ restanteMs, totalMs, pausado }: {
+  restanteMs: number; totalMs: number; pausado: boolean;
+}) {
+  if (pausado) return null;
+  const pct = Math.max(0, Math.min(100, (restanteMs / totalMs) * 100));
+  const ambar = restanteMs <= 60_000; // último minuto
+  return (
+    <div
+      className="h-1 bg-line-soft overflow-hidden"
+      aria-label="Tempo restante para decidir"
+    >
+      <div
+        className={`h-full transition-[width,background-color] duration-500 ease-linear ${
+          ambar ? 'bg-amber-500' : 'bg-i9'
+        }`}
+        style={{ width: `${pct}%` }}
+      />
+    </div>
+  );
+}
+
+function BotaoDuvidas({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="inline-flex items-center gap-2 bg-i9-tint text-i9 border border-i9/20 hover:bg-i9/15 font-bold text-sm px-4 py-2 rounded-full"
+    >
+      <span className="w-5 h-5 rounded-full bg-i9/20 grid place-items-center">
+        <HelpCircle size={12} />
+      </span>
+      Dúvidas sobre esta tela
+    </button>
+  );
+}
+
+// Topo "ticket" — serrilha vertical entre os dois lados (border-dashed).
+function TicketHeader({ venda, rascunho, onDesistir }: {
+  venda: any; rascunho: Rascunho; onDesistir: () => void;
+}) {
+  const cliente = venda?.cliente?.nome || 'Consumidor';
+  const total = (venda?.itens || []).reduce(
+    (s: number, it: any) => s + Number(it.quantidade || 0) * Number(it.valor_unitario || 0),
+    0
+  );
+  const numVenda = venda?.numero_pedido_externo || venda?.numero_venda || rascunho.id;
+  return (
+    <div className="relative">
+      {/* Semicírculo esquerdo e direito que simulam a borda do ticket */}
+      <div className="absolute left-[-10px] top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-bg border border-line" />
+      <div className="absolute right-[-10px] top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-bg border border-line" />
+      <div className="flex items-stretch gap-0">
+        {/* Lado esquerdo */}
+        <div className="flex-1 p-6">
+          <div className="text-[10px] font-bold uppercase tracking-widest text-muted mb-1">
+            Você trouxe do InnoSystem
+          </div>
+          <div className="text-xl sm:text-2xl font-extrabold tracking-tight">
+            Venda #{numVenda} · {cliente} · R$ {fmtMoeda(total)}
+          </div>
+          <div className="text-sm text-ink-soft mt-1">Escolha abaixo o tipo de nota e emita.</div>
+        </div>
+        {/* Serrilha vertical */}
+        <div className="relative px-0">
+          <div className="h-full border-l-2 border-dashed border-line" />
+        </div>
+        {/* Lado direito — Desistir */}
+        <div className="flex flex-col items-center justify-center gap-1 px-6 py-6">
+          <button
+            onClick={onDesistir}
+            className="inline-flex items-center gap-1.5 border border-line bg-white hover:bg-bg px-4 py-2 rounded-lg font-bold text-sm"
+          >
+            <X size={14} /> Desistir
+          </button>
+          <span className="text-[10px] text-muted mt-0.5">nada fica salvo</span>
+        </div>
+      </div>
+      {/* Linha de reforço "só decidir" */}
+      <div className="px-6 pb-4 -mt-2 text-[11px] text-ink-soft italic">
+        Esta tela é só para decidir. Se fechar, é como se não tivesse aberto.
+      </div>
+    </div>
+  );
+}
+
+function ResumoVenda({ rascunho, venda }: { rascunho: Rascunho; venda: any }) {
+  const [verItens, setVerItens] = useState(false);
+  const criado = parseUTC(rascunho.criado_em) || Date.now();
+  const hoje = new Date();
+  const data = new Date(criado);
+  const mesmoDia = data.toDateString() === hoje.toDateString();
+  const quando = mesmoDia
+    ? `Venda de hoje, ${data.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+    : `Venda de ${data.toLocaleString('pt-BR')}`;
+  const nItens = (venda?.itens || []).length;
+  const pagamento = (venda?.pagamentos || [])[0];
+  const metodo = pagamento ? labelPagamento(pagamento.meio_pagamento) : '—';
+  const temDesconto = Number(venda?.desconto || 0) > 0;
+  return (
+    <div className="text-xs text-ink-soft mt-1 flex items-center gap-2 flex-wrap">
+      <span>
+        {quando} · {nItens} item{nItens > 1 ? 'ns' : ''} · {metodo}
+        {temDesconto && ' · desconto já aplicado'}
+      </span>
+      <button
+        onClick={() => setVerItens((v) => !v)}
+        className="font-bold text-i9 hover:text-i9-dark"
+      >
+        {verItens ? 'esconder itens' : 'ver itens'}
+      </button>
+      {verItens && (
+        <div className="w-full mt-2 bg-bg rounded-lg p-3 text-xs">
+          {(venda.itens || []).map((it: any, i: number) => (
+            <div key={i} className="flex justify-between py-1 border-b last:border-b-0 border-line">
+              <span className="truncate pr-2">
+                {i + 1}. {(it.nome || it.descricao || 'ITEM')} ·{' '}
+                {it.quantidade} {(it.unidade || 'UN').toUpperCase()}
+              </span>
+              <span className="font-mono">
+                R$ {fmtMoeda(Number(it.quantidade || 0) * Number(it.valor_unitario || 0))}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Cartão radio com badge "Sugerido" e pills de "Falta:".
+function CardNota({
+  modelo: _modelo, titulo, descricao, sugerido, faltam, selecionado, onClick,
+}: {
+  modelo: 'nfce' | 'nfe';
+  titulo: string; descricao: string;
+  sugerido?: boolean; faltam: string[];
+  selecionado: boolean; onClick: () => void;
+}) {
+  const pronto = faltam.length === 0;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`relative text-left p-5 rounded-DEFAULT border-2 transition-all ${
+        selecionado ? 'border-i9 bg-white shadow-sm' : 'border-line bg-white hover:border-i9/40'
+      }`}
+    >
+      {sugerido && (
+        <span className="absolute -top-2.5 left-5 bg-ok-tint text-ok text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border border-ok/40">
+          ✓ Sugerido
+        </span>
+      )}
+      <div className="flex items-start gap-3">
+        <span
+          className={`mt-0.5 w-5 h-5 rounded-full border-2 grid place-items-center flex-shrink-0 ${
+            selecionado ? 'border-i9' : 'border-line'
+          }`}
+        >
+          {selecionado && <span className="w-2.5 h-2.5 rounded-full bg-i9" />}
+        </span>
+        <div className="flex-1 min-w-0">
+          <div className="text-xl font-extrabold tracking-tight">{titulo}</div>
+          <div className="text-xs text-ink-soft mt-0.5">{descricao}</div>
+          {pronto ? (
+            <div className="text-ok text-sm font-bold mt-3 inline-flex items-center gap-1">
+              <CheckCircle2 size={14} /> Pronta para emitir
+            </div>
+          ) : (
+            <div className="mt-3 flex items-center gap-1.5 flex-wrap text-xs">
+              <span className="font-bold text-[#8A6400]">Falta:</span>
+              {faltam.map((f) => (
+                <span
+                  key={f}
+                  className="bg-[#FFF2CB] text-[#7A5A00] font-semibold px-2 py-0.5 rounded-full border border-[#F0D590]"
+                >
+                  {f}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </button>
+  );
+}
+
+// Ficha da cliente da NF-e — grid 2 colunas, campos faltantes como input amarelo.
+function FichaCliente({
+  venda, cpfEdit, numeroEdit, onCpfChange, onNumeroChange,
+  totalCampos, prontos, onEditarTudo,
+}: {
+  venda: any;
+  cpfEdit: string; numeroEdit: string;
+  onCpfChange: (v: string) => void; onNumeroChange: (v: string) => void;
+  totalCampos: number; prontos: number;
+  onEditarTudo: () => void;
+}) {
+  const cliente = (venda?.cliente || {}) as any;
+  const end = (cliente.endereco || {}) as any;
+  const temCpfCnpj = !!(cliente.cpf || cliente.cnpj);
+  const pct = Math.max(0, Math.min(100, (prontos / totalCampos) * 100));
+  return (
+    <div className="mt-5 bg-bg border border-line rounded-DEFAULT p-5">
+      <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+        <h4 className="font-extrabold text-base">Dados da cliente para a NF-e</h4>
+        <div className="flex items-center gap-3">
+          <span className="text-sm text-ink-soft">
+            <b className="text-ink">{prontos}</b> de {totalCampos} prontos
+          </span>
+          <div className="w-24 h-1.5 bg-line rounded-full overflow-hidden">
+            <div className="h-full bg-ok rounded-full transition-all" style={{ width: `${pct}%` }} />
+          </div>
+          <button
+            onClick={onEditarTudo}
+            className="inline-flex items-center gap-1 text-xs font-bold text-i9 hover:text-i9-dark bg-white border border-i9/30 px-3 py-1.5 rounded-md"
+          >
+            <Pencil size={11} /> Editar todos
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
+        <CampoFicha label="Nome" valor={cliente.nome || '—'} ok={!!cliente.nome} />
+
+        {temCpfCnpj ? (
+          <CampoFicha
+            label={cliente.cnpj ? 'CNPJ' : 'CPF'}
+            valor={cliente.cnpj || cliente.cpf || '—'}
+            ok
+          />
+        ) : (
+          <CampoFichaInput
+            label="CPF ou CNPJ"
+            valor={cpfEdit}
+            placeholder="000.000.000-00"
+            onChange={onCpfChange}
+          />
+        )}
+
+        <CampoFicha
+          label="Inscrição estadual"
+          valor={cliente.inscricao_estadual || 'Não contribuinte'}
+          ok
+        />
+
+        {end.cep
+          ? <CampoFicha label="CEP" valor={end.cep} ok />
+          : <CampoFichaMissing label="CEP" />}
+
+        {end.logradouro
+          ? <CampoFicha label="Rua" valor={end.logradouro} ok />
+          : <CampoFichaMissing label="Rua" />}
+
+        {end.numero
+          ? <CampoFicha label="Número" valor={end.numero} ok />
+          : <CampoFichaInput label="Número" valor={numeroEdit} placeholder="Ex.: 120" onChange={onNumeroChange} />}
+
+        {end.bairro
+          ? <CampoFicha label="Bairro" valor={end.bairro} ok />
+          : <CampoFichaMissing label="Bairro" />}
+
+        <CampoFicha
+          label="Cidade / UF"
+          valor={end.cidade && end.uf ? `${end.cidade} / ${String(end.uf).toUpperCase()}` : '—'}
+          ok={!!(end.cidade && end.uf)}
+        />
+      </div>
+
+      <div className="mt-4 text-[11px] text-ink-soft italic">
+        Vieram do cadastro do InnoSystem. O que você completar aqui vale só para esta nota.
+      </div>
+    </div>
+  );
+}
+
+function CampoFicha({ label, valor, ok }: { label: string; valor: string; ok: boolean }) {
+  return (
+    <div>
+      <div className="text-[11px] font-semibold text-muted">{label}</div>
+      <div className="font-bold text-sm mt-0.5">
+        {ok ? <span className="text-ok mr-1">✓</span> : null}
+        {valor}
+      </div>
+    </div>
+  );
+}
+
+function CampoFichaMissing({ label }: { label: string }) {
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold text-[#8A6400]">{label}</span>
+        <span className="text-[10px] font-bold text-[#8A6400] bg-[#FFF2CB] px-1.5 rounded">falta</span>
+      </div>
+      <div className="text-sm text-[#8A6400] mt-0.5 italic">use "Editar todos" para preencher</div>
+    </div>
+  );
+}
+
+function CampoFichaInput({
+  label, valor, placeholder, onChange,
+}: { label: string; valor: string; placeholder: string; onChange: (v: string) => void }) {
+  return (
+    <div className="bg-[#FFF8E0] border border-[#F0D590] rounded-md p-2 -m-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold text-[#8A6400]">{label}</span>
+        <span className="text-[10px] font-bold text-[#8A6400]">falta</span>
+      </div>
+      <input
+        type="text"
+        value={valor}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className="mt-1 w-full border border-[#D6B358] rounded px-2 py-1 text-sm font-mono bg-white focus:border-i9 focus:outline-none"
+      />
+    </div>
+  );
+}
+
+function ComoFunciona({ aberto, onToggle, onVoltar, pulsar }: {
+  aberto: boolean; onToggle: () => void; onVoltar: () => void; pulsar: boolean;
+}) {
+  return (
+    <div
+      id="como-funciona"
+      className={`mt-8 bg-card border border-line rounded-DEFAULT shadow transition-shadow ${
+        pulsar ? 'ring-4 ring-i9/40 animate-pulse' : ''
+      }`}
+    >
+      <button
+        onClick={onToggle}
+        className="w-full px-5 py-4 flex items-center gap-3 text-left"
+      >
+        <span className="w-8 h-8 rounded-lg bg-i9-tint text-i9 grid place-items-center">
+          <HelpCircle size={16} />
+        </span>
+        <span className="font-extrabold text-base flex-1">Como funciona esta tela</span>
+        {aberto ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+      </button>
+
+      {aberto && (
+        <div className="px-5 pb-5 border-t border-line pt-5">
+          {/* Fluxograma 3 passos */}
+          <div className="flex items-center gap-2 flex-wrap text-sm">
+            <ChipPasso num={1} texto="Escolha NFC-e ou NF-e" />
+            <span className="text-muted">→</span>
+            <ChipPasso num={2} texto="Emitiu: fica em Documentos" verde />
+            <span className="text-muted">ou</span>
+            <ChipPasso ico={<X size={12} />} texto="Desistiu (no ticket): nada fica salvo" />
+          </div>
+
+          {/* 3 FAQs */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-5">
+            <FaqCard
+              esquerda={<div className="w-6 h-[3px] bg-i9 rounded-full" />}
+              titulo="Barra azul do topo"
+              texto="10 minutos; no último, dá para pedir mais tempo. Depois, a tela fecha."
+            />
+            <FaqCard
+              esquerda={<span className="text-[10px] font-bold bg-[#FFF2CB] text-[#8A6400] px-1.5 py-0.5 rounded border border-[#F0D590]">CPF</span>}
+              titulo="NF-e: complete o amarelo"
+              texto="O que vem em amarelo precisa ser preenchido antes de a nota sair."
+            />
+            <FaqCard
+              esquerda={<ArrowUp size={16} className="text-ink-soft -rotate-90" />}
+              titulo="Fechou sem querer?"
+              texto="Traga a venda de novo pelo InnoSystem. Nada aqui ficou gravado."
+            />
+          </div>
+
+          <div className="flex items-center justify-center gap-3 mt-5">
+            <button
+              onClick={onVoltar}
+              className="inline-flex items-center gap-1.5 bg-i9-tint text-i9 border border-i9/20 hover:bg-i9/15 font-bold text-sm px-4 py-2 rounded-full"
+            >
+              <ArrowUp size={14} /> Voltar para onde eu estava
+            </button>
+            <button
+              onClick={onToggle}
+              className="inline-flex items-center gap-1 text-xs text-muted hover:text-ink px-3 py-2"
+            >
+              Recolher <ChevronUp size={12} />
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChipPasso({ num, ico, texto, verde }: {
+  num?: number; ico?: any; texto: string; verde?: boolean;
+}) {
+  return (
+    <span className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-semibold ${
+      verde
+        ? 'bg-ok-tint text-ok border-ok/30'
+        : 'bg-bg text-ink border-line'
+    }`}>
+      {typeof num === 'number' && (
+        <span className={`w-5 h-5 rounded-full grid place-items-center text-[11px] ${
+          verde ? 'bg-ok text-white' : 'bg-ink text-white'
+        }`}>{num}</span>
+      )}
+      {ico}
+      {texto}
+    </span>
+  );
+}
+
+function FaqCard({ esquerda, titulo, texto }: { esquerda: any; titulo: string; texto: string }) {
+  return (
+    <div className="bg-bg rounded-DEFAULT p-3 flex gap-3 items-start">
+      <div className="mt-0.5">{esquerda}</div>
+      <div className="min-w-0">
+        <b className="block text-sm">{titulo}</b>
+        <span className="text-xs text-ink-soft">{texto}</span>
+      </div>
+    </div>
+  );
+}
+
+// Modal "Fechar sem emitir a nota?" — substitui o confirm() nativo.
+// Visual: Fiscal (riscado) → só no InnoSystem.
+function ModalDesistir({ vendaId, onVoltar, onConfirmar }: {
+  vendaId: number; onVoltar: () => void; onConfirmar: () => void;
+}) {
+  return (
+    <div
+      className="fixed inset-0 bg-ink/60 backdrop-blur-sm z-[120] grid place-items-center p-6"
+      onClick={(e) => { if (e.target === e.currentTarget) onVoltar(); }}
+    >
+      <div className="bg-card rounded-DEFAULT p-7 shadow-2xl w-[min(500px,100%)]">
+        <div className="w-12 h-12 rounded-xl bg-bg grid place-items-center mb-4">
+          <FileCheck2 size={22} />
+        </div>
+        <h4 className="text-xl font-extrabold tracking-tight mb-2">Fechar sem emitir a nota?</h4>
+        <p className="text-sm text-ink-soft mb-4">
+          A venda #{vendaId} <b>não vai aparecer em Documentos</b> nem em outro lugar do fiscal.
+        </p>
+        <div className="flex items-center justify-center gap-2 py-3">
+          <span className="line-through text-muted font-bold text-sm px-3 py-1.5 border border-line rounded">
+            Fiscal
+          </span>
+          <span className="text-muted">→</span>
+          <span className="bg-ok-tint text-ok font-bold text-sm px-3 py-1.5 rounded border border-ok/30">
+            só no InnoSystem
+          </span>
+        </div>
+        <p className="text-xs text-muted text-center mb-5">
+          Algo errado na venda? Corrija no InnoSystem e traga de novo.
+        </p>
+        <div className="flex gap-2">
+          <button
+            onClick={onVoltar}
+            className="flex-1 py-3 rounded-lg bg-i9 hover:bg-i9-dark text-white font-extrabold text-sm"
+          >
+            Voltar e emitir
+          </button>
+          <button
+            onClick={onConfirmar}
+            className="flex-1 py-3 rounded-lg bg-ink text-white font-extrabold text-sm"
+          >
+            Desistir e fechar aba
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ModalImprimirPreview removido no fix — Imprimir agora manda o PDF real
+// (blob da ACBr) direto pro diálogo de impressão nativo via iframe oculto.

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   FileText, Download, XOctagon, RefreshCw, AlertCircle, ShieldCheck, HelpCircle, Eye,
-  Loader2, Ban, Clock, ShieldX, Search, ChevronLeft, ChevronRight, ChevronDown, Copy, X,
-  Settings, Send, Package, Receipt, CalendarDays,
+  Loader2, Ban, Clock, ShieldX, Search, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Copy, X,
+  Settings, Send, Package, Receipt, CalendarDays, ArrowUpDown,
 } from 'lucide-react';
 import api from '../../lib/api';
 
@@ -93,6 +93,14 @@ const fimDoDia = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(
 const primeiroDiaMes = (d: Date) => new Date(d.getFullYear(), d.getMonth(), 1, 0, 0, 0, 0);
 const ultimoDiaMes = (d: Date) => new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999);
 const fmtBR = (d: Date) => d.toLocaleDateString('pt-BR');
+// YYYY-MM-DD em TZ local — toISOString() converte pra UTC e muda o dia em BRL
+// (ex: 30/09 23:59:59 BRL vira 2026-10-01 em UTC, quebrando o label do período).
+const fmtYMD = (d: Date) => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${dd}`;
+};
 
 function resolverIntervalo(preset: Preset, ref: Date, customIni: string, customFim: string): Intervalo {
   const hoje = new Date();
@@ -279,10 +287,31 @@ export default function CentralDocumentos() {
     [notaDetalhe],
   );
 
-  // Exportar Lote (o "modal" agora é o preview — o download roda direto do preview)
-  const [exportIncluir, setExportIncluir] = useState<string>('ambos');
+  // Exportar Lote v4 — modal com checkboxes multi-tipo + range de datas +
+  // formato XML/PDF. Default = tudo marcado. Preview atualiza via useEffect
+  // debounced quando qualquer config muda.
+  interface ExportConfig {
+    nfce: boolean;
+    nfe: boolean;
+    canceladas: boolean;
+    inutilizadas: boolean;
+    formato: 'ambos' | 'xml' | 'pdf';
+    dataInicio: string; // YYYY-MM-DD local
+    dataFim: string;    // YYYY-MM-DD local
+  }
+  const [exportConfig, setExportConfig] = useState<ExportConfig>({
+    nfce: true, nfe: true, canceladas: true, inutilizadas: true,
+    formato: 'ambos', dataInicio: '', dataFim: '',
+  });
   const [exportando, setExportando] = useState<boolean>(false);
   const [erroExportacao, setErroExportacao] = useState<string>('');
+
+  const modelosCsv = (cfg: ExportConfig): string => {
+    const mods: string[] = [];
+    if (cfg.nfce) mods.push('65');
+    if (cfg.nfe) mods.push('55');
+    return mods.join(',');
+  };
 
   const executarExportacao = async () => {
     setExportando(true);
@@ -291,9 +320,13 @@ export default function CentralDocumentos() {
       const res = await api.get(`/empresas/${empresaSelecionada}/notas/exportar`, {
         params: {
           status: filtroStatus || undefined,
-          data_inicio: intervalo.inicio.toISOString().slice(0, 10),
-          data_fim: intervalo.fim.toISOString().slice(0, 10),
-          incluir: exportIncluir,
+          modelos: modelosCsv(exportConfig) || undefined,
+          incluir_autorizadas: exportConfig.nfce || exportConfig.nfe,
+          incluir_canceladas: exportConfig.canceladas,
+          incluir_inutilizadas: exportConfig.inutilizadas,
+          data_inicio: exportConfig.dataInicio,
+          data_fim: exportConfig.dataFim,
+          incluir: exportConfig.formato,
         },
         responseType: 'blob',
       });
@@ -311,7 +344,7 @@ export default function CentralDocumentos() {
       link.remove();
     } catch (err) {
       console.error(err);
-      setErroExportacao('Nenhuma nota autorizada/cancelada foi encontrada com os filtros atuais para gerar o ZIP.');
+      setErroExportacao('Nenhuma nota encontrada com os filtros selecionados para gerar o ZIP.');
     } finally {
       setExportando(false);
     }
@@ -521,8 +554,8 @@ export default function CentralDocumentos() {
     setSucessoEnviarContador('');
     setPreviewEnvio(null);
     // Pré-preenche com o filtro atual mas o dono pode ajustar dentro do modal
-    setEnvioDataInicio(intervalo.inicio.toISOString().slice(0, 10));
-    setEnvioDataFim(intervalo.fim.toISOString().slice(0, 10));
+    setEnvioDataInicio(fmtYMD(intervalo.inicio));
+    setEnvioDataFim(fmtYMD(intervalo.fim));
     const cfg = contadorConfig || (await (async () => {
       try {
         const r = await api.get(`/empresas/${empresaSelecionada}/contador`);
@@ -571,48 +604,67 @@ export default function CentralDocumentos() {
     }
   };
 
-  const abrirPreviewExport = async () => {
+  // Abre o modal v4 e inicializa a config. Default = TUDO marcado + range atual
+  // do filtro de página. Se `datasForcadas` vier (atalho "mês anterior"), usa
+  // elas; senão herda do `intervalo` corrente.
+  const abrirModalExportar = (datasForcadas?: { ini: Date; fim: Date }) => {
+    const ini = datasForcadas?.ini ?? intervalo.inicio;
+    const fim = datasForcadas?.fim ?? intervalo.fim;
+    setExportConfig({
+      nfce: true, nfe: true, canceladas: true, inutilizadas: true,
+      formato: 'ambos',
+      dataInicio: fmtYMD(ini),
+      dataFim: fmtYMD(fim),
+    });
     setShowPreview(true);
+    setErroExportacao('');
+    setPreview(null);
+  };
+
+  // Chama o endpoint de preview com a config atual. useEffect com debounce
+  // dispara isso quando qualquer campo do modal muda.
+  const recalcularPreview = async (cfg: ExportConfig) => {
+    if (!cfg.dataInicio || !cfg.dataFim) return;
     setCarregandoPreview(true);
     setErroExportacao('');
     try {
-      // Preview usa mesmo endpoint que o export, mas só conta — não bate na ACBr
-      const modelo = abaAtiva === 'nfce' ? '65' : abaAtiva === 'nfe' ? '55' : undefined;
       const res = await api.get(`/empresas/${empresaSelecionada}/notas/exportar-preview`, {
         params: {
           status: filtroStatus || undefined,
-          modelo,
-          data_inicio: intervalo.inicio.toISOString().slice(0, 10),
-          data_fim: intervalo.fim.toISOString().slice(0, 10),
+          modelos: modelosCsv(cfg) || undefined,
+          incluir_autorizadas: cfg.nfce || cfg.nfe,
+          incluir_canceladas: cfg.canceladas,
+          incluir_inutilizadas: cfg.inutilizadas,
+          data_inicio: cfg.dataInicio,
+          data_fim: cfg.dataFim,
         },
       });
       setPreview(res.data as PreviewExport);
     } catch (err) {
       console.error(err);
       setPreview(null);
-      setErroExportacao('Nenhuma nota autorizada/cancelada encontrada nesse filtro.');
+      setErroExportacao('Nenhuma nota encontrada nesse filtro.');
     } finally {
       setCarregandoPreview(false);
     }
   };
 
-  // "Exportar mês anterior" (V3.1) — atalho que muda pro preset e abre preview
-  const exportarMesAnterior = () => {
-    setPreset('mes_passado');
-    // useEffect vai recarregar as notas — preview é aberto pelo próximo click
-    // (não abrir automático pra não sobrepor com o LOAD)
-    setTimeout(() => abrirPreviewExport(), 250);
-  };
+  // Debounce 300ms: evita flood de requests enquanto dono mexe nos checkboxes.
+  useEffect(() => {
+    if (!showPreview) return;
+    const t = setTimeout(() => recalcularPreview(exportConfig), 300);
+    return () => clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showPreview, exportConfig, empresaSelecionada, filtroStatus]);
 
-  // Período no mês atual? V3.2 — banner "período em aberto"
-  const periodoEhMesAtual = useMemo(() => {
-    const hoje = new Date();
-    return (
-      intervalo.inicio.getFullYear() === hoje.getFullYear() &&
-      intervalo.inicio.getMonth() === hoje.getMonth() &&
-      (preset === 'este_mes' || preset === 'este_mes_ate_agora')
-    );
-  }, [intervalo, preset]);
+  // "Exportar mês anterior" (V3.1) — abre o modal v4 pré-populado com mês passado
+  const exportarMesAnterior = () => {
+    const hj = new Date();
+    const mp = new Date(hj.getFullYear(), hj.getMonth() - 1, 1);
+    const ini = primeiroDiaMes(mp);
+    const fim = ultimoDiaMes(mp);
+    abrirModalExportar({ ini, fim });
+  };
 
   const abrirModalCancelamento = (nota: Nota) => {
     setNotaSelecionadaCancel(nota);
@@ -788,6 +840,40 @@ export default function CentralDocumentos() {
     });
   }, [notas, abaAtiva, busca]);
 
+  // --- Ordenação da tabela ---
+  // Click no header: 1º click = asc, 2º = desc, 3º = volta pro default (null).
+  // Default (null) = ordem que vem do backend (criado_em desc).
+  type SortKey = 'numero_venda' | 'numero' | 'serie' | 'atualizado_em' | 'status' | 'criado_em' | 'cliente' | 'valor_total';
+  const [sortKey, setSortKey] = useState<SortKey | null>(null);
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+
+  const toggleSort = (k: SortKey) => {
+    if (sortKey !== k) { setSortKey(k); setSortDir('asc'); return; }
+    if (sortDir === 'asc') { setSortDir('desc'); return; }
+    setSortKey(null); // 3º click = tira ordenação
+  };
+
+  const valorPraSort = (n: Nota, k: SortKey): string | number => {
+    if (k === 'cliente') return extrairCliente(n).toLowerCase();
+    if (k === 'numero_venda') return (n.numero_venda || '').toLowerCase();
+    if (k === 'status') return n.status;
+    if (k === 'criado_em' || k === 'atualizado_em') return new Date(n[k]).getTime();
+    const v = (n as any)[k];
+    return typeof v === 'number' ? v : (v == null ? -Infinity : Number(v));
+  };
+
+  const notasOrdenadas = useMemo(() => {
+    if (!sortKey) return notasDaAba;
+    const sorted = [...notasDaAba].sort((a, b) => {
+      const va = valorPraSort(a, sortKey);
+      const vb = valorPraSort(b, sortKey);
+      if (va < vb) return sortDir === 'asc' ? -1 : 1;
+      if (va > vb) return sortDir === 'asc' ? 1 : -1;
+      return 0;
+    });
+    return sorted;
+  }, [notasDaAba, sortKey, sortDir]);
+
   // Contadores por aba (mostrados no chip de cada tab)
   const contadoresAba = useMemo(() => ({
     nfce: notas.filter(n => n.modelo === '65' && n.status !== 'inutilizada').length,
@@ -867,7 +953,7 @@ export default function CentralDocumentos() {
 
         {/* Exportar lote (V3.3 preview) */}
         <button
-          onClick={abrirPreviewExport}
+          onClick={() => abrirModalExportar()}
           className="bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 font-bold px-5 py-3 rounded-lg text-sm flex items-center gap-2 flex-shrink-0 transition-colors"
         >
           <Download size={16} />
@@ -1095,19 +1181,36 @@ export default function CentralDocumentos() {
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="bg-bg text-muted text-[11px] uppercase tracking-wider font-extrabold border-b border-line">
-                  <th className="px-4 py-3">Nº Venda</th>
-                  <th className="px-4 py-3">Número</th>
-                  <th className="px-4 py-3">Série</th>
-                  <th className="px-4 py-3">Data lançamento</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Emissão</th>
-                  <th className="px-4 py-3">Cliente</th>
-                  <th className="px-4 py-3">Valor da Nota</th>
+                  {([
+                    { k: 'numero_venda', label: 'Nº Venda' },
+                    { k: 'numero', label: 'Número' },
+                    { k: 'serie', label: 'Série' },
+                    { k: 'atualizado_em', label: 'Data lançamento' },
+                    { k: 'status', label: 'Status' },
+                    { k: 'criado_em', label: 'Emissão' },
+                    { k: 'cliente', label: 'Cliente' },
+                    { k: 'valor_total', label: 'Valor da Nota' },
+                  ] as const).map(({ k, label }) => {
+                    const ativo = sortKey === k;
+                    const Icon = !ativo ? ArrowUpDown : sortDir === 'asc' ? ChevronUp : ChevronDown;
+                    return (
+                      <th key={k} className="px-4 py-3">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort(k)}
+                          className={`flex items-center gap-1 uppercase tracking-wider font-extrabold text-[11px] hover:text-ink transition-colors ${ativo ? 'text-i9-dark' : 'text-muted'}`}
+                        >
+                          {label}
+                          <Icon size={12} className={ativo ? 'text-i9' : 'opacity-50'} />
+                        </button>
+                      </th>
+                    );
+                  })}
                   <th className="px-4 py-3 text-right">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line-soft">
-                {notasDaAba.map((nota) => {
+                {notasOrdenadas.map((nota) => {
                   const emis = fmtDataHora(nota.criado_em);
                   const evento = fmtDataHora(nota.atualizado_em);
                   return (
@@ -1615,28 +1718,130 @@ export default function CentralDocumentos() {
         </div>
       )}
 
-      {/* v3.3 · Modal Preview antes de baixar (também é o modal Exportar lote) */}
+      {/* v4 · Modal Exportar lote — checkboxes multi-tipo + range datas + formato + preview debounced */}
       {showPreview && (
         <div className="fixed inset-0 bg-ink/40 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="bg-card border border-line rounded-xl shadow-lg max-w-lg w-full p-6 flex flex-col gap-4 animate-in fade-in-50 zoom-in-95 duration-150">
+          <div className="bg-card border border-line rounded-xl shadow-lg max-w-lg w-full p-6 flex flex-col gap-4 animate-in fade-in-50 zoom-in-95 duration-150 max-h-[92vh] overflow-y-auto">
             <div>
               <h3 className="text-lg font-extrabold text-ink flex items-center gap-2">
                 <Package size={18} className="text-i9" />
-                Prévia do lote antes de baixar
+                Exportar lote
               </h3>
               <p className="text-xs text-muted mt-1">
-                Gera ZIP com pastas <b>NFC-e / NF-e / Canceladas</b> + <b>RELATORIO.pdf</b> resumindo o período.
+                Gera ZIP com pastas <b>NFC-e / NF-e / Canceladas / Inutilizadas</b> + <b>RELATORIO.pdf</b>.
               </p>
             </div>
 
-            {/* V3.2 · alerta período do mês atual */}
-            {periodoEhMesAtual && (
+            {/* Tipos de documento */}
+            <div className="flex flex-col gap-2">
+              <span className="text-xs font-bold text-muted uppercase">O que incluir</span>
+              <div className="grid grid-cols-2 gap-2">
+                {([
+                  { k: 'nfce', label: 'NFC-e autorizadas' },
+                  { k: 'nfe', label: 'NF-e autorizadas' },
+                  { k: 'canceladas', label: 'Canceladas' },
+                  { k: 'inutilizadas', label: 'Inutilizadas' },
+                ] as const).map(({ k, label }) => (
+                  <label
+                    key={k}
+                    className={`flex items-center gap-2 py-2 px-3 rounded-lg border text-xs font-bold cursor-pointer transition-all ${
+                      exportConfig[k] ? 'bg-i9-tint border-i9/40 text-i9-dark' : 'bg-field border-line text-ink hover:bg-line-soft'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={exportConfig[k]}
+                      onChange={e => setExportConfig(c => ({ ...c, [k]: e.target.checked }))}
+                      className="accent-i9"
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {/* Período (data_inicio e data_fim sempre visíveis) */}
+            <div className="flex flex-col gap-2">
+              <span className="text-xs font-bold text-muted uppercase">Período</span>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="flex flex-col gap-1">
+                  <label className="text-[10px] font-bold text-muted">De</label>
+                  <input
+                    type="date"
+                    value={exportConfig.dataInicio}
+                    onChange={e => setExportConfig(c => ({ ...c, dataInicio: e.target.value }))}
+                    className="py-2 px-3 text-xs font-semibold bg-field border border-line rounded-lg"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-[10px] font-bold text-muted">Até</label>
+                  <input
+                    type="date"
+                    value={exportConfig.dataFim}
+                    onChange={e => setExportConfig(c => ({ ...c, dataFim: e.target.value }))}
+                    className="py-2 px-3 text-xs font-semibold bg-field border border-line rounded-lg"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5 mt-1">
+                {([
+                  {
+                    label: 'Hoje',
+                    get: () => { const h = new Date(); return { ini: inicioDoDia(h), fim: fimDoDia(h) }; },
+                  },
+                  {
+                    label: 'Mês atual',
+                    get: () => { const h = new Date(); return { ini: primeiroDiaMes(h), fim: fimDoDia(h) }; },
+                  },
+                  {
+                    label: 'Mês passado',
+                    get: () => {
+                      const h = new Date();
+                      const mp = new Date(h.getFullYear(), h.getMonth() - 1, 1);
+                      return { ini: primeiroDiaMes(mp), fim: ultimoDiaMes(mp) };
+                    },
+                  },
+                ] as const).map(({ label, get }) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => {
+                      const { ini, fim } = get();
+                      setExportConfig(c => ({ ...c, dataInicio: fmtYMD(ini), dataFim: fmtYMD(fim) }));
+                    }}
+                    className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-line-soft text-ink-soft hover:bg-i9-tint hover:text-i9-dark transition-colors"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Formato */}
+            <div className="flex flex-col gap-2">
+              <span className="text-xs font-bold text-muted uppercase">Formato</span>
+              <div className="grid grid-cols-3 gap-2">
+                {(['ambos', 'xml', 'pdf'] as const).map(op => (
+                  <button
+                    key={op}
+                    type="button"
+                    onClick={() => setExportConfig(c => ({ ...c, formato: op }))}
+                    className={`py-2 px-3 text-xs font-bold rounded-lg border transition-all ${
+                      exportConfig.formato === op ? 'bg-i9 border-i9 text-white' : 'bg-field border-line text-ink hover:bg-line-soft'
+                    }`}
+                  >
+                    {op === 'ambos' ? 'XML & PDF' : op === 'xml' ? 'Apenas XML' : 'Apenas PDF'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Alerta mês atual em aberto */}
+            {preview && exportConfig.dataFim >= fmtYMD(new Date()) && exportConfig.dataInicio <= fmtYMD(new Date()) && (
               <div className="bg-amber-50 border border-amber-200 text-amber-800 p-3 rounded-lg text-xs flex items-start gap-2">
                 <AlertCircle size={14} className="mt-0.5 flex-shrink-0" />
                 <span>
-                  <b>Você está exportando o mês atual, que ainda está em aberto.</b> Novas notas
-                  emitidas depois deste download não estarão no ZIP. Para envio ao contador, prefira
-                  <b> "Exportar mês anterior"</b>.
+                  O período inclui o dia de hoje. Novas notas emitidas depois do download não estarão no ZIP.
                 </span>
               </div>
             )}
@@ -1647,66 +1852,49 @@ export default function CentralDocumentos() {
               </div>
             )}
 
-            {carregandoPreview ? (
-              <div className="flex items-center gap-2 text-muted text-xs font-semibold">
-                <Loader2 size={14} className="animate-spin" /> Calculando prévia...
-              </div>
-            ) : preview ? (
-              <>
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="bg-i9-tint/40 border border-i9/30 rounded-lg p-3 text-center">
-                    <div className="text-[10px] font-extrabold text-i9-dark uppercase">NFC-e</div>
-                    <div className="text-2xl font-extrabold text-i9-dark">{preview.qtd_nfce_autorizadas}</div>
-                    <div className="text-[10px] text-muted">autorizadas</div>
-                  </div>
-                  <div className="bg-i9-tint/40 border border-i9/30 rounded-lg p-3 text-center">
-                    <div className="text-[10px] font-extrabold text-i9-dark uppercase">NF-e</div>
-                    <div className="text-2xl font-extrabold text-i9-dark">{preview.qtd_nfe_autorizadas}</div>
-                    <div className="text-[10px] text-muted">autorizadas</div>
-                  </div>
-                  <div className="bg-line-soft border border-line rounded-lg p-3 text-center">
-                    <div className="text-[10px] font-extrabold text-muted uppercase">Canceladas</div>
-                    <div className="text-2xl font-extrabold text-ink">{preview.qtd_canceladas}</div>
-                    <div className="text-[10px] text-muted">no ZIP também</div>
-                  </div>
-                  <div className="bg-line-soft border border-line rounded-lg p-3 text-center">
-                    <div className="text-[10px] font-extrabold text-muted uppercase">Inutilizadas</div>
-                    <div className="text-2xl font-extrabold text-ink">{preview.qtd_inutilizadas}</div>
-                    <div className="text-[10px] text-muted">no ZIP também</div>
-                  </div>
+            {/* Prévia */}
+            <div className="flex flex-col gap-2">
+              <span className="text-xs font-bold text-muted uppercase">Prévia do lote</span>
+              {carregandoPreview ? (
+                <div className="flex items-center gap-2 text-muted text-xs font-semibold py-3">
+                  <Loader2 size={14} className="animate-spin" /> Calculando prévia...
                 </div>
-
-                <div className="bg-line-soft/50 border border-line-soft p-3 rounded-lg text-[11px] text-ink-soft flex flex-col gap-1">
-                  <div className="flex justify-between">
-                    <span>Período:</span>
-                    <span className="font-bold">{preview.periodo.label}</span>
+              ) : preview ? (
+                <>
+                  <div className="grid grid-cols-4 gap-2">
+                    <div className={`border rounded-lg p-2 text-center ${exportConfig.nfce ? 'bg-i9-tint/40 border-i9/30' : 'bg-line-soft/30 border-line opacity-50'}`}>
+                      <div className="text-[10px] font-extrabold text-i9-dark uppercase">NFC-e</div>
+                      <div className="text-xl font-extrabold text-i9-dark">{exportConfig.nfce ? preview.qtd_nfce_autorizadas : 0}</div>
+                    </div>
+                    <div className={`border rounded-lg p-2 text-center ${exportConfig.nfe ? 'bg-i9-tint/40 border-i9/30' : 'bg-line-soft/30 border-line opacity-50'}`}>
+                      <div className="text-[10px] font-extrabold text-i9-dark uppercase">NF-e</div>
+                      <div className="text-xl font-extrabold text-i9-dark">{exportConfig.nfe ? preview.qtd_nfe_autorizadas : 0}</div>
+                    </div>
+                    <div className={`border rounded-lg p-2 text-center ${exportConfig.canceladas ? 'bg-line-soft border-line' : 'bg-line-soft/30 border-line opacity-50'}`}>
+                      <div className="text-[10px] font-extrabold text-muted uppercase">Canc.</div>
+                      <div className="text-xl font-extrabold text-ink">{exportConfig.canceladas ? preview.qtd_canceladas : 0}</div>
+                    </div>
+                    <div className={`border rounded-lg p-2 text-center ${exportConfig.inutilizadas ? 'bg-line-soft border-line' : 'bg-line-soft/30 border-line opacity-50'}`}>
+                      <div className="text-[10px] font-extrabold text-muted uppercase">Inut.</div>
+                      <div className="text-xl font-extrabold text-ink">{exportConfig.inutilizadas ? preview.qtd_inutilizadas : 0}</div>
+                    </div>
                   </div>
-                  <div className="flex justify-between">
-                    <span>Valor autorizado:</span>
-                    <span className="font-bold font-mono">
-                      R$ {preview.valor_total_autorizadas.toFixed(2).replace('.', ',')}
-                    </span>
+                  <div className="bg-line-soft/50 border border-line-soft p-2.5 rounded-lg text-[11px] text-ink-soft flex flex-col gap-0.5">
+                    <div className="flex justify-between">
+                      <span>Período:</span>
+                      <span className="font-bold">{preview.periodo.label}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Valor autorizado:</span>
+                      <span className="font-bold font-mono">
+                        R$ {preview.valor_total_autorizadas.toFixed(2).replace('.', ',')}
+                      </span>
+                    </div>
                   </div>
-                </div>
-              </>
-            ) : null}
-
-            <div className="flex flex-col gap-2.5">
-              <span className="text-xs font-bold text-muted uppercase">Documentos a incluir</span>
-              <div className="grid grid-cols-3 gap-2">
-                {(['ambos', 'xml', 'pdf'] as const).map(op => (
-                  <button
-                    key={op}
-                    type="button"
-                    onClick={() => setExportIncluir(op)}
-                    className={`py-2 px-3 text-xs font-bold rounded-lg border transition-all ${
-                      exportIncluir === op ? 'bg-i9 border-i9 text-white' : 'bg-field border-line text-ink hover:bg-line-soft'
-                    }`}
-                  >
-                    {op === 'ambos' ? 'XML & PDF' : op === 'xml' ? 'Apenas XML' : 'Apenas PDF'}
-                  </button>
-                ))}
-              </div>
+                </>
+              ) : (
+                <div className="text-xs text-muted py-3">Ajuste os filtros pra ver a prévia.</div>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 border-t border-line-soft pt-4 mt-1">
@@ -1720,7 +1908,10 @@ export default function CentralDocumentos() {
               <button
                 onClick={() => executarExportacao().then(() => setShowPreview(false))}
                 className="px-4 py-2 text-xs font-bold text-white bg-gradient-to-b from-i9 to-i9-dark rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
-                disabled={exportando || carregandoPreview || !preview || preview.qtd_total === 0}
+                disabled={
+                  exportando || carregandoPreview || !preview || preview.qtd_total === 0 ||
+                  (!exportConfig.nfce && !exportConfig.nfe && !exportConfig.canceladas && !exportConfig.inutilizadas)
+                }
               >
                 {exportando ? (
                   <><Loader2 size={12} className="animate-spin" /> Gerando ZIP...</>
@@ -1941,8 +2132,8 @@ export default function CentralDocumentos() {
                       onClick={() => {
                         const hj = new Date();
                         const mp = new Date(hj.getFullYear(), hj.getMonth() - 1, 1);
-                        setEnvioDataInicio(primeiroDiaMes(mp).toISOString().slice(0, 10));
-                        setEnvioDataFim(ultimoDiaMes(mp).toISOString().slice(0, 10));
+                        setEnvioDataInicio(fmtYMD(primeiroDiaMes(mp)));
+                        setEnvioDataFim(fmtYMD(ultimoDiaMes(mp)));
                         setTimeout(atualizarPreviewEnvio, 50);
                       }}
                       className="text-[11px] font-bold text-i9-dark bg-i9-tint border border-i9/30 hover:bg-i9-tint/70 rounded-lg px-3 py-1.5"
@@ -1953,8 +2144,8 @@ export default function CentralDocumentos() {
                       type="button"
                       onClick={() => {
                         const hj = new Date();
-                        setEnvioDataInicio(primeiroDiaMes(hj).toISOString().slice(0, 10));
-                        setEnvioDataFim(fimDoDia(hj).toISOString().slice(0, 10));
+                        setEnvioDataInicio(fmtYMD(primeiroDiaMes(hj)));
+                        setEnvioDataFim(fmtYMD(fimDoDia(hj)));
                         setTimeout(atualizarPreviewEnvio, 50);
                       }}
                       className="text-[11px] font-bold text-ink-soft bg-field border border-line hover:bg-line-soft rounded-lg px-3 py-1.5"
