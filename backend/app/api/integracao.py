@@ -498,6 +498,12 @@ async def reenviar_nota_via_integracao(
     if empresa.bloqueada:
         raise HTTPException(status_code=403, detail="Empresa bloqueada — contate o suporte.")
 
+    # Gating NT 10 (Cadastro v2): respeita liga/desliga por modelo no reenvio.
+    if str(nota.modelo) == "65" and not empresa.emite_nfce:
+        raise HTTPException(status_code=400, detail="NFC-e não está ativa para esta empresa. Ligue em Cadastro > Fiscal.")
+    if str(nota.modelo) == "55" and not empresa.emite_nfe:
+        raise HTTPException(status_code=400, detail="NF-e não está ativa para esta empresa. Ligue em Cadastro > Fiscal.")
+
     # 3. Regra fiscal padrão da empresa
     regra = session.exec(
         select(RegraFiscal).where(RegraFiscal.empresa_id == empresa.id, RegraFiscal.padrao == True)

@@ -450,6 +450,11 @@ async def reenviar_nota_rejeitada(
             status_code=400,
             detail=f"Só é possível reenviar notas com status='rejeitada'. Status atual: '{nota.status}'."
         )
+    # Gating NT 10 (Cadastro v2): respeita liga/desliga por modelo também no reenvio.
+    if str(nota.modelo) == "65" and not empresa.emite_nfce:
+        raise HTTPException(status_code=400, detail="NFC-e não está ativa para esta empresa. Ligue em Cadastro > Fiscal.")
+    if str(nota.modelo) == "55" and not empresa.emite_nfe:
+        raise HTTPException(status_code=400, detail="NF-e não está ativa para esta empresa. Ligue em Cadastro > Fiscal.")
     if nota.numero is None:
         # Não deveria acontecer — o fluxo de criação persiste numero antes de transmitir.
         raise HTTPException(
@@ -1137,6 +1142,12 @@ async def reprocessar_nota(
         
     if nota.status != "rejeitada":
         raise HTTPException(status_code=400, detail="Apenas notas rejeitadas podem ser reprocessadas.")
+
+    # Gating NT 10 (Cadastro v2): respeita liga/desliga por modelo no reprocessamento.
+    if str(nota.modelo) == "65" and not empresa.emite_nfce:
+        raise HTTPException(status_code=400, detail="NFC-e não está ativa para esta empresa. Ligue em Cadastro > Fiscal.")
+    if str(nota.modelo) == "55" and not empresa.emite_nfe:
+        raise HTTPException(status_code=400, detail="NF-e não está ativa para esta empresa. Ligue em Cadastro > Fiscal.")
 
     # 1. Carregar a regra fiscal padrão da empresa
     regra = session.exec(
