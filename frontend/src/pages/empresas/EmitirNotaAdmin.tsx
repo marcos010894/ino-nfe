@@ -67,6 +67,8 @@ interface Empresa {
   nome_fantasia: string;
   cnpj: string;
   has_certificado?: boolean;
+  emite_nfe?: boolean;
+  emite_nfce?: boolean;
 }
 
 /**
@@ -990,7 +992,8 @@ function EmitirNotaAdminInterna() {
                   )}
                   <button
                     onClick={() => abrirPreviewAdmin('65')}
-                    disabled={emitindo || pollingActive || !jsonValido || !empSelecionadaObj?.has_certificado}
+                    disabled={emitindo || pollingActive || !jsonValido || !empSelecionadaObj?.has_certificado || empSelecionadaObj?.emite_nfce === false}
+                    title={empSelecionadaObj?.emite_nfce === false ? 'NFC-e desligada no cadastro desta empresa' : undefined}
                     className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-gradient-to-b from-i9 to-i9-dark text-white font-extrabold text-sm shadow hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {emitindo && !pollingActive ? (
@@ -1007,7 +1010,8 @@ function EmitirNotaAdminInterna() {
                   </button>
                   <button
                     onClick={() => abrirPreviewAdmin('55')}
-                    disabled={emitindo || pollingActive || !jsonValido || !empSelecionadaObj?.has_certificado}
+                    disabled={emitindo || pollingActive || !jsonValido || !empSelecionadaObj?.has_certificado || empSelecionadaObj?.emite_nfe === false}
+                    title={empSelecionadaObj?.emite_nfe === false ? 'NF-e desligada no cadastro desta empresa' : undefined}
                     className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-white border border-i9 text-i9 font-extrabold text-sm shadow hover:bg-i9-tint/10 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {pollingActive ? (

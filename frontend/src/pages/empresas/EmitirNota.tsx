@@ -41,6 +41,11 @@ interface Empresa {
   cnpj: string;
   has_certificado?: boolean;
   has_csc_token?: boolean;
+  // NT 10 do Cadastro v2 — toggle "liga/desliga" por modelo. Fonte de verdade
+  // pra tela de emissão: só mostra o card do que estiver `true`. CSC/certificado
+  // viram só pré-requisito, não gating de UI.
+  emite_nfe?: boolean;
+  emite_nfce?: boolean;
 }
 
 interface Rascunho {
@@ -587,36 +592,38 @@ export default function EmitirNota() {
                 <div className="text-[11px] font-bold uppercase tracking-widest text-muted mb-3">
                   Qual nota emitir?
                 </div>
-                <div className={`grid grid-cols-1 gap-3 ${empresaAtual?.has_csc_token ? 'sm:grid-cols-2' : ''}`}>
-                  {empresaAtual?.has_csc_token && (
+                <div className={`grid grid-cols-1 gap-3 ${empresaAtual?.emite_nfce && empresaAtual?.emite_nfe ? 'sm:grid-cols-2' : ''}`}>
+                  {empresaAtual?.emite_nfce && (
                     <CardNota
                       modelo="nfce"
                       titulo="NFC-e"
                       descricao="Cupom para consumidor final"
                       sugerido
                       faltam={faltamNFCe}
-                      selecionado={modeloEscolhido === '65' || modeloEscolhido === null}
+                      selecionado={modeloEscolhido === '65' || (modeloEscolhido === null && !!empresaAtual?.emite_nfce)}
                       onClick={() => setModeloEscolhido('65')}
                     />
                   )}
-                  <CardNota
-                    modelo="nfe"
-                    titulo="NF-e"
-                    descricao="Nota completa, com dados do cliente"
-                    sugerido={!empresaAtual?.has_csc_token}
-                    faltam={faltamNFe}
-                    selecionado={
-                      modeloEscolhido === '55' ||
-                      (!empresaAtual?.has_csc_token && modeloEscolhido === null)
-                    }
-                    onClick={() => setModeloEscolhido('55')}
-                  />
+                  {empresaAtual?.emite_nfe && (
+                    <CardNota
+                      modelo="nfe"
+                      titulo="NF-e"
+                      descricao="Nota completa, com dados do cliente"
+                      sugerido={!empresaAtual?.emite_nfce}
+                      faltam={faltamNFe}
+                      selecionado={
+                        modeloEscolhido === '55' ||
+                        (!empresaAtual?.emite_nfce && modeloEscolhido === null)
+                      }
+                      onClick={() => setModeloEscolhido('55')}
+                    />
+                  )}
                 </div>
               </div>
 
               {/* Ficha da cliente — aparece quando NF-e selecionada */}
               {(modeloEscolhido === '55' ||
-                (!empresaAtual?.has_csc_token && modeloEscolhido !== '65')) && (
+                (!empresaAtual?.emite_nfce && modeloEscolhido !== '65' && !!empresaAtual?.emite_nfe)) && (
                 <FichaCliente
                   venda={venda}
                   cpfEdit={cpfEdit}
@@ -632,7 +639,7 @@ export default function EmitirNota() {
               {/* Botão emitir */}
               {(() => {
                 const modeloEfetivo: '65' | '55' =
-                  modeloEscolhido || (empresaAtual?.has_csc_token ? '65' : '55');
+                  modeloEscolhido || (empresaAtual?.emite_nfce ? '65' : '55');
                 const faltam = modeloEfetivo === '55' ? faltamNFe : faltamNFCe;
                 const label = modeloEfetivo === '55' ? 'NF-e' : 'NFC-e';
                 const disabled = faltam.length > 0;
