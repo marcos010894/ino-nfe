@@ -1,11 +1,13 @@
 import asyncio
 import httpx
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 import uuid
 import random
 from typing import Dict, Any, Tuple, Optional, Union
 from app.core.config import settings
+from app.core.validators import cnpj_normalize
 from app.models.empresa import Empresa
 from app.models.regra_fiscal import RegraFiscal
 
@@ -128,7 +130,7 @@ class ACBrAPIService:
         except Exception as e:
             return False, {"erro": f"Falha de autenticação ACBr: {e}"}
 
-        cnpj_limpo = "".join(filter(str.isdigit, empresa.cnpj))
+        cnpj_limpo = cnpj_normalize(empresa.cnpj)
 
         headers = {
             "Authorization": f"Bearer {token}",
@@ -231,7 +233,7 @@ class ACBrAPIService:
         except (TypeError, ValueError):
             return False, {"erro": f"csc_id inválido (esperado int): {empresa.csc_id!r}"}
 
-        cnpj_limpo = "".join(filter(str.isdigit, empresa.cnpj))
+        cnpj_limpo = cnpj_normalize(empresa.cnpj)
         url = f"{self.base_url}/empresas/{cnpj_limpo}/nfce"
         headers = {
             "Authorization": f"Bearer {token}",
@@ -285,7 +287,7 @@ class ACBrAPIService:
         else:
             crt = 1  # default Simples Nacional (perfil da base InnoFiscal)
 
-        cnpj_limpo = "".join(filter(str.isdigit, empresa.cnpj))
+        cnpj_limpo = cnpj_normalize(empresa.cnpj)
         url = f"{self.base_url}/empresas/{cnpj_limpo}/nfe"
         headers = {
             "Authorization": f"Bearer {token}",
@@ -326,7 +328,7 @@ class ACBrAPIService:
         except Exception as e:
             return False, {"erro": f"Falha de autenticação ACBr: {e}"}
 
-        cnpj_limpo = "".join(filter(str.isdigit, empresa.cnpj))
+        cnpj_limpo = cnpj_normalize(empresa.cnpj)
         url = f"{self.base_url}/empresas/{cnpj_limpo}/certificado"
 
         headers = {
@@ -825,7 +827,7 @@ class ACBrAPIService:
         dest = None
         cliente = venda.get("cliente") or {}
         cpf = "".join(filter(str.isdigit, cliente.get("cpf") or ""))
-        cnpj_cli = "".join(filter(str.isdigit, cliente.get("cnpj") or ""))
+        cnpj_cli = cnpj_normalize(cliente.get("cnpj") or "")
         if cpf and len(cpf) == 11:
             dest = {"CPF": cpf, "xNome": cliente.get("nome", "CONSUMIDOR").upper(), "indIEDest": 9}
         elif cnpj_cli and len(cnpj_cli) == 14:
@@ -935,7 +937,7 @@ class ACBrAPIService:
                     "verProc": "1.0.0",
                 },
                 "emit": {
-                    "CNPJ": "".join(filter(str.isdigit, empresa.cnpj)),
+                    "CNPJ": cnpj_normalize(empresa.cnpj),
                     "xNome": empresa.razao_social.upper(),
                     "xFant": (empresa.nome_fantasia or empresa.razao_social).upper(),
                     "enderEmit": {
@@ -1033,7 +1035,7 @@ class ACBrAPIService:
         transp: Dict[str, Any] = {"modFrete": int(mod_frete)}
 
         # transporta: CNPJ/CPF, nome, IE, endereço, município, UF
-        cnpj_t = "".join(filter(str.isdigit, getattr(dados_transporte, "transportador_cnpj", None) or ""))
+        cnpj_t = cnpj_normalize(getattr(dados_transporte, "transportador_cnpj", None) or "")
         cpf_t = "".join(filter(str.isdigit, getattr(dados_transporte, "transportador_cpf", None) or ""))
         nome_t = (getattr(dados_transporte, "transportador_nome", None) or "").strip()
         ie_t = (getattr(dados_transporte, "transportador_ie", None) or "").strip().upper()
@@ -1142,7 +1144,8 @@ class ACBrAPIService:
         c_nf = str(random.randint(10000000, 99999999))
 
         # Chave da nota original: só dígitos, 44 caracteres exatos
-        chave_ref = "".join(filter(str.isdigit, dados.chave_referenciada or ""))
+        # Chave de acesso 44 chars. Pode conter letras pela NT 2026.004 (CNPJ alfa).
+        chave_ref = re.sub(r"[^0-9A-Z]", "", (dados.chave_referenciada or "").upper())
 
         tot_v_bc = 0.0
         tot_v_icms = 0.0
@@ -1245,7 +1248,7 @@ class ACBrAPIService:
         # Destinatário da devolução
         d = dados.destinatario
         cpf = "".join(filter(str.isdigit, d.cpf or ""))
-        cnpj_cli = "".join(filter(str.isdigit, d.cnpj or ""))
+        cnpj_cli = cnpj_normalize(d.cnpj or "")
         dest: Dict[str, Any] = {"xNome": (d.nome or "DESTINATARIO").upper(), "indIEDest": 9}
         if cnpj_cli and len(cnpj_cli) == 14:
             dest = {"CNPJ": cnpj_cli, **dest}
@@ -1330,7 +1333,7 @@ class ACBrAPIService:
                 "versao": "4.00",
                 "ide": ide,
                 "emit": {
-                    "CNPJ": "".join(filter(str.isdigit, empresa.cnpj)),
+                    "CNPJ": cnpj_normalize(empresa.cnpj),
                     "xNome": empresa.razao_social.upper(),
                     "xFant": (empresa.nome_fantasia or empresa.razao_social).upper(),
                     "enderEmit": {
@@ -1503,7 +1506,7 @@ class ACBrAPIService:
         url = f"{self.base_url}/{recurso}/inutilizacoes"
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
         payload = {
-            "cnpj": "".join(filter(str.isdigit, cnpj)),
+            "cnpj": cnpj_normalize(cnpj),
             # ACBr exige `ambiente` no payload de inutilização (não infere da config
             # per-tenant como faz em transmissão). Sem isso: ValidationFailed.
             "ambiente": "homologacao" if self.env != "producao" else "producao",
@@ -1737,9 +1740,11 @@ class ACBrAPIService:
         headers = {"Authorization": f"Bearer {token}"}
         amb = ambiente or self.env or "producao"
 
-        # Descobrir se documento_id é chave/referencia/id interno
+        # Descobrir se documento_id é chave/referencia/id interno.
+        # Chave de acesso NFe/NFCe tem 44 posições; CNPJ nela pode ser
+        # alfanumérico (NT 2026.004) — ambientes antigos continuam só numéricos.
         so_digitos = documento_id.strip()
-        eh_chave = so_digitos.isdigit() and len(so_digitos) == 44
+        eh_chave = bool(re.fullmatch(r"[A-Z0-9]{44}", so_digitos.upper()))
         eh_referencia = "-" in so_digitos and not so_digitos.startswith(("nfe_", "nfc_"))
         eh_id_acbr = so_digitos.startswith(("nfe_", "nfc_"))
 

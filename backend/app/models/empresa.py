@@ -76,5 +76,20 @@ class Empresa(SQLModel, table=True):
     assunto_email_contador: Optional[str] = Field(default=None)
     mensagem_email_contador: Optional[str] = Field(default=None)
 
+    # Liga/desliga por modelo (NT 10 do mockup). Default True pra retrocompat
+    # com empresas já cadastradas antes dessa versão. Quando desligado:
+    # - sincronizar-acbr pula o configurar_* daquele modelo
+    # - rotas de emissão rejeitam 400 "modelo não está ativo"
+    # - frontend não cobra CSC quando NFC-e off
+    emite_nfe: bool = Field(default=True)
+    emite_nfce: bool = Field(default=True)
+
+    # Logomarca (NT 8 do mockup). Arquivo em disco em
+    # storage/logos/{empresa_id}/{original,a4,cupom}.png.
+    # logo_versao é incrementado a cada upload e usado como cache-buster
+    # no front (?v=N). 0 significa "sem logo".
+    logo_versao: int = Field(default=0)
+    logo_atualizado_em: Optional[datetime] = Field(default=None)
+
     criado_em: datetime = Field(default_factory=datetime.utcnow)
 

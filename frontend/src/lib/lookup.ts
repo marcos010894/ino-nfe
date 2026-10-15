@@ -2,7 +2,7 @@
 // Mesma lógica do EmpresaForm.tsx, só que compartilhável.
 // BrasilAPI não tem endpoint CPF público — por isso só CNPJ+CEP aqui.
 
-import { somenteDigitos } from './validators';
+import { somenteDigitos, alfanumCNPJ } from './validators';
 
 export interface DadosCnpj {
   razao_social?: string;
@@ -29,7 +29,10 @@ export interface DadosCep {
 }
 
 export async function buscarCnpj(cnpj: string): Promise<DadosCnpj | null> {
-  const limpo = somenteDigitos(cnpj);
+  // CNPJ alfanumérico (NT 2026.004) pode conter letras — mantém pra URL.
+  // BrasilAPI pode ainda não ter CNPJ alfa indexado (early-2026 era 404).
+  // Em caso de 404 com CNPJ alfa, devolve null sem erro (apenas sem autofill).
+  const limpo = alfanumCNPJ(cnpj);
   if (limpo.length !== 14) return null;
   try {
     const res = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${limpo}`);

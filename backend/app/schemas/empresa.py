@@ -27,6 +27,9 @@ class EmpresaBase(BaseModel):
     proximo_nnf_inicial_nfce: Optional[int] = None
     # Metadado livre pro admin cruzar com o cliente no InnoSystem/ERP.
     codigo_cliente_innosystem: Optional[str] = None
+    # Liga/desliga por modelo (NT 10 do mockup Cadastro v2). Default True pra retrocompat.
+    emite_nfe: bool = True
+    emite_nfce: bool = True
 
 class EmpresaCreate(EmpresaBase):
     pass
@@ -58,4 +61,9 @@ class EmpresaResponse(EmpresaBase):
     # Master admin (flags de gestão)
     bloqueada: bool = False
     deletada_em: Optional[datetime] = None
+
+    # Logomarca (NT 8 do mockup). `has_logo` só pra UI mostrar "trocar vs enviar";
+    # `logo_versao` é cache-buster na URL do GET /logo.
+    has_logo: bool = False
+    logo_versao: int = 0
 

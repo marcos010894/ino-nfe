@@ -519,6 +519,19 @@ async def reenviar_nota_via_integracao(
 
     # 5. Montar payload ACBr — REUSA nNF/serie da nota original
     modelo_int = int(nota.modelo) if nota.modelo else 65
+
+    # Gating NT 10 do mockup Cadastro v2: respeita liga/desliga por modelo.
+    if modelo_int == 65 and not empresa.emite_nfce:
+        raise HTTPException(
+            status_code=400,
+            detail="NFC-e não está ativa para esta empresa. Ligue em Cadastro > Fiscal.",
+        )
+    if modelo_int == 55 and not empresa.emite_nfe:
+        raise HTTPException(
+            status_code=400,
+            detail="NF-e não está ativa para esta empresa. Ligue em Cadastro > Fiscal.",
+        )
+
     acbr_service = ACBrAPIService()
     try:
         payload_acbr = acbr_service.montar_payload_nfce(

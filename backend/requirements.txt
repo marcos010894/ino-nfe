@@ -22,3 +22,7 @@ reportlab
 # Cron in-process do envio mensal ao contador (Central v3). Roda no mesmo
 # worker do FastAPI — job cada hora vê se hoje é dia_envio de alguém.
 apscheduler
+# Processamento da logomarca da empresa (NT 8 do mockup Cadastro v2):
+# EXIF transpose, autocrop bordas brancas, versões A4 color 600×300 e
+# cupom B&W 384×120.
+Pillow

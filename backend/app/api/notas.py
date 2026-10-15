@@ -3,6 +3,7 @@ from fastapi.responses import StreamingResponse
 from sqlmodel import Session, select
 from typing import List, Optional
 import json
+import re
 from datetime import datetime, timedelta
 import io
 import httpx
@@ -121,7 +122,19 @@ async def criar_e_transmitir_nota(
     current_user: Usuario = Depends(get_current_user)
 ):
     empresa = _verificar_empresa(empresa_id, session, current_user)
-    
+
+    # Gating NT 10 do mockup Cadastro v2: respeita liga/desliga por modelo.
+    if nota_in.modelo == "65" and not empresa.emite_nfce:
+        raise HTTPException(
+            status_code=400,
+            detail="NFC-e não está ativa para esta empresa. Ligue em Cadastro > Fiscal.",
+        )
+    if nota_in.modelo == "55" and not empresa.emite_nfe:
+        raise HTTPException(
+            status_code=400,
+            detail="NF-e não está ativa para esta empresa. Ligue em Cadastro > Fiscal.",
+        )
+
     # 1. Carregar a regra fiscal padrão da empresa
     regra = session.exec(
         select(RegraFiscal).where(RegraFiscal.empresa_id == empresa_id, RegraFiscal.padrao == True)
@@ -605,8 +618,9 @@ async def preview_devolucao_por_chave(
 ):
     """Busca uma nota já emitida no InnoFiscal pela chave, baixa XML da ACBr e parseia."""
     _verificar_empresa(empresa_id, session, current_user)
-    if not chave.isdigit():
-        raise HTTPException(status_code=400, detail="Chave deve ter 44 dígitos numéricos")
+    # NT 2026.004: CNPJ dentro da chave pode ter letras — regex alfa+num.
+    if not re.fullmatch(r"[0-9A-Z]{44}", chave.upper()):
+        raise HTTPException(status_code=400, detail="Chave deve ter 44 posições (0-9 ou A-Z)")
 
     nota = session.exec(
         select(Nota).where(Nota.chave_acesso == chave, Nota.status == "autorizada")
@@ -647,9 +661,9 @@ async def emitir_devolucao(
     """Emite NF-e mod 55 com finNFe=4 (devolução) e NFref → chave da nota original."""
     empresa = _verificar_empresa(empresa_id, session, current_user)
 
-    # Validações
-    if not dados.chave_referenciada.isdigit():
-        raise HTTPException(status_code=400, detail="chave_referenciada deve ter 44 dígitos")
+    # Validações. NT 2026.004: CNPJ dentro da chave pode ter letras.
+    if not re.fullmatch(r"[0-9A-Z]{44}", (dados.chave_referenciada or "").upper()):
+        raise HTTPException(status_code=400, detail="chave_referenciada deve ter 44 posições (0-9 ou A-Z)")
 
     # Reservar próximo nNF sequencial (mod 55, série da empresa)
     SERIE_PADRAO = empresa.serie_nfe or 1

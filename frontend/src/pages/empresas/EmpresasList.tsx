@@ -198,9 +198,18 @@ export default function EmpresasList() {
                       )}
                     </td>
                     <td className="px-6 py-4 text-right">
-                      <Link to={`/empresas/${emp.id}`} className="text-i9 font-bold hover:underline bg-i9-tint px-3 py-1.5 rounded-md border border-i9/20">
-                        Gerenciar / Certificado
-                      </Link>
+                      <div className="inline-flex gap-2">
+                        <Link to={`/empresas/${emp.id}`} className="text-i9 font-bold hover:underline bg-i9-tint px-3 py-1.5 rounded-md border border-i9/20">
+                          Gerenciar / Certificado
+                        </Link>
+                        <Link
+                          to={`/empresas/${emp.id}/ferramentas`}
+                          className="text-neutral-600 font-bold hover:underline bg-neutral-100 px-3 py-1.5 rounded-md border border-neutral-200"
+                          title="Inutilizar faixa de numeração + outras ações admin"
+                        >
+                          Ferramentas
+                        </Link>
+                      </div>
                     </td>
                   </tr>
                 ))}

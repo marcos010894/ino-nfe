@@ -27,7 +27,7 @@ from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app.api.auth import get_current_admin
-from app.core.crypto import encrypt_data
+from app.core.crypto import encrypt_data, decrypt_data
 from app.core.security import create_access_token, get_password_hash
 from app.models.database import get_session
 from app.models.empresa import Empresa
@@ -79,6 +79,9 @@ class DonoDetalheResponse(DonoResponse):
     """Dono com token de integração — só o admin recebe esse payload."""
     token_integracao: Optional[str] = None
     ativo: bool = True
+    # Senha revelada (Fernet decrypt). Só preenchida se o dono foi criado/alterado
+    # após a feature de senha reversível. NUNCA incluir em response pro próprio dono.
+    senha_revelada: Optional[str] = None
 
 
 class EmpresaAdminDetalheResponse(EmpresaAdminResponse):
@@ -103,6 +106,12 @@ class EmpresaAdminDetalheResponse(EmpresaAdminResponse):
     dono: DonoDetalheResponse
     certificado_emissor: Optional[str] = None
     certificado_sujeito: Optional[str] = None
+    # Flags por modelo (NT 10 do mockup)
+    emite_nfe: bool = True
+    emite_nfce: bool = True
+    # Logomarca (NT 8 do mockup)
+    has_logo: bool = False
+    logo_versao: int = 0
 
 
 class EmpresaAdminCreate(BaseModel):
@@ -134,6 +143,9 @@ class EmpresaAdminCreate(BaseModel):
     proximo_nnf_inicial_nfce: Optional[int] = None
     codigo_cliente_innosystem: Optional[str] = None
     bloqueada: bool = False
+    # Flags por modelo (NT 10 mockup Cadastro v2)
+    emite_nfe: bool = True
+    emite_nfce: bool = True
     # Dono (acesso do cliente)
     dono_email: EmailStr
     dono_senha: Optional[str] = None  # obrigatória se dono_email for novo
@@ -165,6 +177,9 @@ class EmpresaAdminUpdate(BaseModel):
     proximo_nnf_inicial_nfce: Optional[int] = None
     codigo_cliente_innosystem: Optional[str] = None
     bloqueada: Optional[bool] = None
+    # Flags por modelo (NT 10 mockup Cadastro v2)
+    emite_nfe: Optional[bool] = None
+    emite_nfce: Optional[bool] = None
     # Dono — só atualiza se vier
     dono_email: Optional[EmailStr] = None
     dono_nome: Optional[str] = None
@@ -253,14 +268,35 @@ def _montar_detalhe(empresa: Empresa, dono: Usuario) -> EmpresaAdminDetalheRespo
         tem_certificado=bool(empresa.certificado_base64),
         acbr_sincronizado=empresa.acbr_sincronizado,
         acbr_ultimo_status=empresa.acbr_ultimo_status,
+        emite_nfe=empresa.emite_nfe,
+        emite_nfce=empresa.emite_nfce,
+        has_logo=bool(empresa.logo_versao and empresa.logo_versao > 0),
+        logo_versao=empresa.logo_versao or 0,
         dono=DonoDetalheResponse(
             id=dono.id,
             nome=dono.nome,
             email=dono.email,
             token_integracao=dono.token_integracao,
             ativo=dono.ativo,
+            # Decrypt Fernet quando houver — Fernet decrypt é falível (chave
+            # errada, token corrompido). Devolve None nesse caso em vez de 500.
+            senha_revelada=_try_decrypt_senha(dono.senha_cifrada),
         ),
     )
+
+
+def _try_decrypt_senha(cifrada: Optional[str]) -> Optional[str]:
+    """Decrypt best-effort da senha cifrada. Retorna None em erro de chave.
+
+    Risco documentado: expõe a senha pro admin. Rotacionar CERT_ENCRYPTION_KEY
+    invalida todas de uma vez. Donos criados antes da feature têm `None`.
+    """
+    if not cifrada:
+        return None
+    try:
+        return decrypt_data(cifrada)
+    except Exception:  # noqa: BLE001 — qualquer falha vira "não disponível"
+        return None
 
 
 def _criar_regra_fiscal_padrao_local(empresa_id: int, session: Session) -> None:
@@ -486,6 +522,9 @@ async def criar_empresa_admin(
             nome=(payload.dono_nome or payload.nome_fantasia or payload.razao_social)[:100],
             email=payload.dono_email,
             senha_hash=get_password_hash(payload.dono_senha),
+            # NT 3 mockup Cadastro v2: senha cifrada reversível pra admin revelar
+            # depois com o 👁. Risco: se CERT_ENCRYPTION_KEY vazar, todas vazam.
+            senha_cifrada=encrypt_data(payload.dono_senha),
             ativo=True,
         )
         session.add(dono)
@@ -520,6 +559,8 @@ async def criar_empresa_admin(
         proximo_nnf_inicial_nfce=payload.proximo_nnf_inicial_nfce,
         codigo_cliente_innosystem=payload.codigo_cliente_innosystem,
         bloqueada=payload.bloqueada,
+        emite_nfe=payload.emite_nfe,
+        emite_nfce=payload.emite_nfce,
     )
     session.add(empresa)
     session.commit()
@@ -579,6 +620,7 @@ async def atualizar_empresa_admin(
                 nome=(payload.dono_nome or empresa.nome_fantasia or empresa.razao_social)[:100],
                 email=payload.dono_email,
                 senha_hash=get_password_hash(payload.dono_senha),
+                senha_cifrada=encrypt_data(payload.dono_senha),
                 ativo=True,
             )
             session.add(outro)
@@ -595,6 +637,8 @@ async def atualizar_empresa_admin(
         dono.nome = payload.dono_nome
     if payload.dono_senha and len(payload.dono_senha) >= 6:
         dono.senha_hash = get_password_hash(payload.dono_senha)
+        # Mantém versão cifrada reversível sincronizada com a hash
+        dono.senha_cifrada = encrypt_data(payload.dono_senha)
     session.add(dono)
 
     # Atualiza empresa (patch)

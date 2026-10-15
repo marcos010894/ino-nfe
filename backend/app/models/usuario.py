@@ -14,4 +14,9 @@ class Usuario(SQLModel, table=True):
     ativo: bool = Field(default=True)
     is_admin: bool = Field(default=False)
     token_integracao: Optional[str] = Field(default=None, unique=True, index=True)
+    # Senha original cifrada reversível (Fernet / CERT_ENCRYPTION_KEY).
+    # Co-existe com `senha_hash` (bcrypt, autenticação). Admin precisa
+    # mostrar a senha pro próprio dono: hash não dá; Fernet dá.
+    # Risco documentado: se CERT_ENCRYPTION_KEY vazar, todas as senhas vazam.
+    senha_cifrada: Optional[str] = Field(default=None)
     criado_em: datetime = Field(default_factory=datetime.utcnow)

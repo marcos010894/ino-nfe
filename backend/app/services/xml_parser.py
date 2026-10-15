@@ -249,8 +249,10 @@ def parse_nfe_xml(xml_bytes: bytes) -> dict:
             chave = raw_id[3:]
     if not chave:
         chave = _text(root, ".//n:protNFe/n:infProt/n:chNFe")
-    if not chave or len(chave) != 44 or not chave.isdigit():
-        raise ValueError("Não foi possível extrair a chave de acesso (44 dígitos) do XML")
+    # NT 2026.004: chave 44 posições, CNPJ pode ter letras (A-Z) nas 12 primeiras.
+    import re as _re
+    if not chave or not _re.fullmatch(r"[0-9A-Z]{44}", chave.upper()):
+        raise ValueError("Não foi possível extrair a chave de acesso (44 posições, 0-9 ou A-Z) do XML")
 
     nat_op_orig = _text(root, ".//n:ide/n:natOp") or "VENDA"
     natureza_devolucao = f"DEVOLUCAO - {nat_op_orig}"[:120]

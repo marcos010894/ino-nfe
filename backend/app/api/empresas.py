@@ -41,7 +41,8 @@ def format_empresa_response(empresa: Empresa) -> EmpresaResponse:
     return EmpresaResponse(
         **empresa.dict(),
         has_csc_token=bool(empresa.csc_token),
-        has_certificado=bool(empresa.certificado_base64)
+        has_certificado=bool(empresa.certificado_base64),
+        has_logo=bool(empresa.logo_versao and empresa.logo_versao > 0),
     )
 
 def _criar_regra_fiscal_padrao(empresa_id: int, session: Session):
@@ -240,6 +241,13 @@ async def sincronizar_acbr(empresa_id: int, session: Session = Depends(get_sessi
     if not empresa or (empresa.usuario_id != current_user.id and not current_user.is_admin):
         raise HTTPException(status_code=404, detail="Empresa não encontrada.")
         
+    # Gating NT 10: se os dois modelos estão desligados, não faz sentido ativar.
+    if not empresa.emite_nfe and not empresa.emite_nfce:
+        raise HTTPException(
+            status_code=400,
+            detail="Ligue a NF-e, a NFC-e ou as duas antes de ativar a emissão.",
+        )
+
     acbr_service = ACBrAPIService()
     try:
         ok_emp, res_emp = await acbr_service.sincronizar_empresa_acbr(empresa)
@@ -267,10 +275,10 @@ async def sincronizar_acbr(empresa_id: int, session: Session = Depends(get_sessi
             status_msg += f" | Erro cert: {msg_cert}"
             erros.append(f"certificado: {msg_cert}")
 
-    # Configuração NFC-e (só se empresa tem CSC cadastrado). Sem esse PUT o
-    # ACBr rejeita a 1ª emissão com ConfigNfceNotFound mesmo com csc_id/token
+    # Configuração NFC-e: só se emite_nfce ligado + CSC cadastrado. Sem esse PUT
+    # o ACBr rejeita a 1ª emissão com ConfigNfceNotFound mesmo com csc_id/token
     # no MySQL local. Ver: gap conhecido do sync ACBr (memory 2026-09-13).
-    if empresa.csc_id and empresa.csc_token:
+    if empresa.emite_nfce and empresa.csc_id and empresa.csc_token:
         ok_nfce, res_nfce = await acbr_service.configurar_nfce_empresa(empresa)
         ok_emp = ok_emp and ok_nfce
         if ok_nfce:
@@ -280,9 +288,9 @@ async def sincronizar_acbr(empresa_id: int, session: Session = Depends(get_sessi
             status_msg += f" | Erro NFC-e: {msg_nfce}"
             erros.append(f"nfce: {msg_nfce}")
 
-    # Configuração NF-e 55 (sempre — CRT deriva de regime_tributario).
-    # Só faz sentido depois do cert; se não tem cert, pula pra evitar 404 ACBr.
-    if empresa.certificado_base64:
+    # Configuração NF-e 55: só se emite_nfe ligado + cert presente.
+    # CRT deriva de regime_tributario. Sem cert, pula pra evitar 404 ACBr.
+    if empresa.emite_nfe and empresa.certificado_base64:
         ok_nfe, res_nfe = await acbr_service.configurar_nfe_empresa(empresa)
         ok_emp = ok_emp and ok_nfe
         if ok_nfe:
@@ -302,4 +310,113 @@ async def sincronizar_acbr(empresa_id: int, session: Session = Depends(get_sessi
         raise HTTPException(status_code=400, detail="ACBr rejeitou sincronização — " + "; ".join(erros))
 
     return format_empresa_response(empresa)
+
+
+# =========================================================================
+# LOGOMARCA — NT 8 do mockup Cadastro v2 (2026-10-14)
+# =========================================================================
+import os
+from pathlib import Path
+from fastapi.responses import FileResponse
+from app.services.logo_service import preparar_logo, LogoInvalida
+
+
+_LOGO_ROOT = Path(__file__).resolve().parents[2] / "storage" / "logos"
+_LOGO_VARIANTES = {"original", "a4", "cupom"}
+
+
+def _logo_dir(empresa_id: int) -> Path:
+    return _LOGO_ROOT / str(empresa_id)
+
+
+def _get_empresa_owned(empresa_id: int, session: Session, current_user: Usuario) -> Empresa:
+    empresa = session.get(Empresa, empresa_id)
+    if not empresa or (empresa.usuario_id != current_user.id and not current_user.is_admin):
+        raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+    return empresa
+
+
+@router.post("/{empresa_id}/logo", response_model=EmpresaResponse)
+async def enviar_logo(
+    empresa_id: int,
+    arquivo: UploadFile = File(..., alias="file"),
+    session: Session = Depends(get_session),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Upload da logomarca. Processa com Pillow e grava 3 arquivos em disco:
+    original (normalizado), a4 (DANFE 600×300 color), cupom (NFC-e 384×120 B&W).
+
+    O ACBr ainda não consome a logo nesta rodada — a config DANFE fica como
+    próxima etapa. Arquivos ficam disponíveis em `GET /empresas/{id}/logo`.
+    """
+    empresa = _get_empresa_owned(empresa_id, session, current_user)
+    src_bytes = await arquivo.read()
+
+    try:
+        original_png, a4_png, cupom_png, meta = preparar_logo(src_bytes)
+    except LogoInvalida as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    pasta = _logo_dir(empresa_id)
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / "original.png").write_bytes(original_png)
+    (pasta / "a4.png").write_bytes(a4_png)
+    (pasta / "cupom.png").write_bytes(cupom_png)
+
+    empresa.logo_versao = (empresa.logo_versao or 0) + 1
+    empresa.logo_atualizado_em = datetime.utcnow()
+    session.add(empresa)
+    session.commit()
+    session.refresh(empresa)
+
+    resp = format_empresa_response(empresa)
+    # Devolve meta extra sem poluir o schema público — o front usa só pra aviso.
+    # Pydantic ignora chaves extras no response_model, mas vale documentar.
+    return resp
+
+
+@router.delete("/{empresa_id}/logo", response_model=EmpresaResponse)
+def remover_logo(
+    empresa_id: int,
+    session: Session = Depends(get_session),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Remove logo (3 arquivos) e zera logo_versao."""
+    empresa = _get_empresa_owned(empresa_id, session, current_user)
+    pasta = _logo_dir(empresa_id)
+    if pasta.exists():
+        for variante in _LOGO_VARIANTES:
+            f = pasta / f"{variante}.png"
+            if f.exists():
+                f.unlink()
+    empresa.logo_versao = 0
+    empresa.logo_atualizado_em = None
+    session.add(empresa)
+    session.commit()
+    session.refresh(empresa)
+    return format_empresa_response(empresa)
+
+
+@router.get("/{empresa_id}/logo")
+def baixar_logo(
+    empresa_id: int,
+    variant: str = "original",
+    session: Session = Depends(get_session),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Devolve o PNG da variante escolhida (original | a4 | cupom)."""
+    _get_empresa_owned(empresa_id, session, current_user)
+    if variant not in _LOGO_VARIANTES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"variant inválido; use um de {sorted(_LOGO_VARIANTES)}.",
+        )
+    caminho = _logo_dir(empresa_id) / f"{variant}.png"
+    if not caminho.exists():
+        raise HTTPException(status_code=404, detail="Logomarca não cadastrada.")
+    return FileResponse(
+        str(caminho),
+        media_type="image/png",
+        filename=f"logo_{variant}.png",
+    )
 

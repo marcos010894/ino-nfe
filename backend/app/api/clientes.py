@@ -41,6 +41,21 @@ def _digits_only(valor: Optional[str]) -> str:
     return "".join(ch for ch in valor if ch.isdigit())
 
 
+def _normalizar_documento(valor: Optional[str]) -> str:
+    """CPF: só dígitos (11). CNPJ: alfanum maiúsculo [A-Z0-9] (até 14, NT 2026.004).
+
+    Decide pela presença de letras no valor estripado — se tem qualquer letra,
+    assume CNPJ alfa. CPF nunca tem letras, então nada quebra.
+    """
+    if not valor:
+        return ""
+    import re as _re
+    alfanum = _re.sub(r"[^0-9A-Z]", "", valor.upper())
+    if any(ch.isalpha() for ch in alfanum):
+        return alfanum
+    return "".join(ch for ch in valor if ch.isdigit())
+
+
 def _check_empresa(empresa_id: int, current_user: Usuario, session: Session) -> Empresa:
     """Guard padrão: dono da empresa ou admin."""
     empresa = session.get(Empresa, empresa_id)
@@ -108,9 +123,9 @@ def _validar_e_normalizar(payload: ClienteCreate) -> dict:
     - PF trava em consumidor_final + não contribuinte
     - só 1 telefone/e-mail marcado como principal (se houver 0, promove o 1º)
     """
-    doc = _digits_only(payload.documento)
+    doc = _normalizar_documento(payload.documento)
     if len(doc) not in (11, 14):
-        raise HTTPException(status_code=400, detail="Documento precisa ter 11 (CPF) ou 14 (CNPJ) dígitos")
+        raise HTTPException(status_code=400, detail="Documento precisa ter 11 (CPF) ou 14 (CNPJ) posições")
     if not validar_documento(doc):
         raise HTTPException(status_code=400, detail="CPF/CNPJ inválido (dígitos verificadores)")
 
@@ -208,11 +223,11 @@ def listar_clientes(
     stmt = select(Cliente).where(Cliente.empresa_id == empresa_id)
 
     if documento:
-        stmt = stmt.where(Cliente.documento == _digits_only(documento))
+        stmt = stmt.where(Cliente.documento == _normalizar_documento(documento))
 
     if q:
         termo = f"%{q.strip()}%"
-        termo_doc = f"%{_digits_only(q)}%" if _digits_only(q) else termo
+        termo_doc = f"%{_normalizar_documento(q)}%" if _normalizar_documento(q) else termo
         stmt = stmt.where(or_(Cliente.nome.ilike(termo), Cliente.documento.like(termo_doc)))
 
     if situacao in ("ativo", "inativo"):

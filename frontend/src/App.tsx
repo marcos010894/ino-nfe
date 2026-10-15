@@ -6,6 +6,7 @@ import Layout from './components/Layout';
 import Home from './pages/dashboard/Home';
 import EmpresasList from './pages/empresas/EmpresasList';
 import EmpresaForm from './pages/empresas/EmpresaForm';
+import EmpresaFerramentas from './pages/empresas/EmpresaFerramentas';
 import RegrasFiscaisList from './pages/empresas/RegrasFiscaisList';
 import RegraFiscalForm from './pages/empresas/RegraFiscalForm';
 import EmitirNota from './pages/empresas/EmitirNota';
@@ -38,6 +39,7 @@ export default function App() {
           <Route path="empresas" element={<EmpresasList />} />
           <Route path="empresas/nova" element={<EmpresaForm />} />
           <Route path="empresas/:id" element={<EmpresaForm />} />
+          <Route path="empresas/:id/ferramentas" element={<EmpresaFerramentas />} />
           <Route path="empresas/:id/regras" element={<RegrasFiscaisList />} />
           <Route path="empresas/:id/regras/nova" element={<RegraFiscalForm />} />
           <Route path="empresas/:id/regras/:regraId" element={<RegraFiscalForm />} />
