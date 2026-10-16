@@ -150,18 +150,24 @@ class ACBrAPIService:
             )
         codigo_municipio = empresa.codigo_municipio
 
+        # SEFAZ rejeita campos texto com espaço no início/fim (regex xLgr/nro/xBairro/xMun).
+        # Historicamente alguns cadastros do ACBr ficaram sujos — strip() aqui previne
+        # tanto re-sync de dados ruins quanto gravação suja em cadastros novos.
+        def _s(v):
+            return (v or "").strip()
+
         payload = {
             "cpf_cnpj": cnpj_limpo,
-            "nome_razao_social": empresa.razao_social,
-            "nome_fantasia": empresa.nome_fantasia or empresa.razao_social,
-            "email": email,
+            "nome_razao_social": _s(empresa.razao_social),
+            "nome_fantasia": _s(empresa.nome_fantasia) or _s(empresa.razao_social),
+            "email": _s(email),
             "endereco": {
-                "logradouro": empresa.logradouro or "NAO INFORMADO",
-                "numero": empresa.numero or "SN",
-                "bairro": empresa.bairro or "CENTRO",
+                "logradouro": _s(empresa.logradouro) or "NAO INFORMADO",
+                "numero": _s(empresa.numero) or "SN",
+                "bairro": _s(empresa.bairro) or "CENTRO",
                 "cep": "".join(filter(str.isdigit, empresa.cep or "01001000")),
                 "codigo_municipio": codigo_municipio,
-                "uf": (empresa.uf or "SP").upper(),
+                "uf": (_s(empresa.uf) or "SP").upper(),
             },
         }
 
