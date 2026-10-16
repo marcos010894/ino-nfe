@@ -317,11 +317,15 @@ def _criar_regra_fiscal_padrao_local(empresa_id: int, session: Session) -> None:
         pis_aliquota=0.0,
         cofins_cst="07",
         cofins_aliquota=0.0,
-        cbs_cst="000",
-        cbs_cclass_trib="000001",  # 000000 dá cStat 1023; 000001 é o default padrão SN
-        cbs_aliquota=0.9,
-        ibs_uf_aliquota=0.1,
-        ibs_mun_aliquota=0.0,
+        # Reforma Tributária — NULL por padrão para omitir bloco IBSCBS do
+        # payload (_resolver_ibs_cbs só omite se TODOS NULL). Padrão alinhado
+        # com Innobyte/Zirale/Denise/Victor/Sabrina. UI de regra fiscal permite
+        # ativar depois se a empresa quiser emitir COM Reforma.
+        cbs_cst=None,
+        cbs_cclass_trib=None,
+        cbs_aliquota=None,
+        ibs_uf_aliquota=None,
+        ibs_mun_aliquota=None,
         regime_monofasico=False,
         credito_presumido=False,
         diferimento=False,

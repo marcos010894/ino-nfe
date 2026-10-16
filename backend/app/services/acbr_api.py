@@ -877,11 +877,11 @@ class ACBrAPIService:
                         f"Campos ausentes ou inválidos: {', '.join(faltando)}."
                     )
                 ender_dest = {
-                    "xLgr": end_logradouro.upper()[:60],
-                    "nro": str(end_cli.get("numero") or "SN")[:60],
-                    "xBairro": end_bairro.upper()[:60],
+                    "xLgr": end_logradouro.strip().upper()[:60],
+                    "nro": (str(end_cli.get("numero") or "SN").strip() or "SN")[:60],
+                    "xBairro": end_bairro.strip().upper()[:60],
                     "cMun": end_cli.get("codigo_municipio") or cod_mun_uf,
-                    "xMun": end_cidade.upper()[:60],
+                    "xMun": end_cidade.strip().upper()[:60],
                     "UF": end_uf,
                     "CEP": end_cep,
                     "cPais": 1058,
@@ -889,17 +889,17 @@ class ACBrAPIService:
                 }
                 complemento = end_cli.get("complemento")
                 if complemento:
-                    ender_dest["xCpl"] = str(complemento).upper()[:60]
+                    ender_dest["xCpl"] = str(complemento).strip().upper()[:60]
                 dest["enderDest"] = ender_dest
             elif end_logradouro or end_cep:
                 # NFC-e (mod 65) só inclui enderDest se o cliente enviou algum dado
                 # de endereço — caso contrário omite o bloco (consumidor local).
                 ender_dest = {
-                    "xLgr": (end_logradouro or "NAO INFORMADO").upper()[:60],
-                    "nro": str(end_cli.get("numero") or "SN")[:60],
-                    "xBairro": (end_bairro or "NAO INFORMADO").upper()[:60],
+                    "xLgr": ((end_logradouro or "NAO INFORMADO").strip() or "NAO INFORMADO").upper()[:60],
+                    "nro": (str(end_cli.get("numero") or "SN").strip() or "SN")[:60],
+                    "xBairro": ((end_bairro or "NAO INFORMADO").strip() or "NAO INFORMADO").upper()[:60],
                     "cMun": end_cli.get("codigo_municipio") or cod_mun_uf,
-                    "xMun": (end_cidade or empresa.cidade or "NAO INFORMADO").upper()[:60],
+                    "xMun": ((end_cidade or empresa.cidade or "NAO INFORMADO").strip() or "NAO INFORMADO").upper()[:60],
                     "UF": (end_uf or uf_emit).upper(),
                     "CEP": end_cep or "".join(filter(str.isdigit, empresa.cep or "")),
                     "cPais": 1058,
@@ -944,14 +944,14 @@ class ACBrAPIService:
                 },
                 "emit": {
                     "CNPJ": cnpj_normalize(empresa.cnpj),
-                    "xNome": empresa.razao_social.upper(),
-                    "xFant": (empresa.nome_fantasia or empresa.razao_social).upper(),
+                    "xNome": (empresa.razao_social or "").strip().upper(),
+                    "xFant": ((empresa.nome_fantasia or empresa.razao_social) or "").strip().upper(),
                     "enderEmit": {
-                        "xLgr": (empresa.logradouro or "RUA DO EMISSOR").upper(),
-                        "nro": empresa.numero or "SN",
-                        "xBairro": (empresa.bairro or "CENTRO").upper(),
+                        "xLgr": ((empresa.logradouro or "RUA DO EMISSOR").strip() or "RUA DO EMISSOR").upper(),
+                        "nro": (empresa.numero or "SN").strip() or "SN",
+                        "xBairro": ((empresa.bairro or "CENTRO").strip() or "CENTRO").upper(),
                         "cMun": cod_mun_uf,
-                        "xMun": (empresa.cidade or "SAO PAULO").upper(),
+                        "xMun": ((empresa.cidade or "SAO PAULO").strip() or "SAO PAULO").upper(),
                         "UF": uf_emit,
                         "CEP": "".join(filter(str.isdigit, empresa.cep or "01001000")),
                         "cPais": "1058",
@@ -1273,18 +1273,18 @@ class ACBrAPIService:
 
         # NF-e mod 55 exige enderDest (cStat 726)
         ender_dest = {
-            "xLgr": (d.logradouro or "NAO INFORMADO").upper()[:60],
-            "nro": str(d.numero or "SN")[:60],
-            "xBairro": (d.bairro or "NAO INFORMADO").upper()[:60],
+            "xLgr": ((d.logradouro or "NAO INFORMADO").strip() or "NAO INFORMADO").upper()[:60],
+            "nro": (str(d.numero or "SN").strip() or "SN")[:60],
+            "xBairro": ((d.bairro or "NAO INFORMADO").strip() or "NAO INFORMADO").upper()[:60],
             "cMun": d.codigo_municipio or cod_mun_uf,
-            "xMun": (d.municipio or empresa.cidade or "NAO INFORMADO").upper()[:60],
-            "UF": (d.uf or uf_emit).upper(),
+            "xMun": ((d.municipio or empresa.cidade or "NAO INFORMADO").strip() or "NAO INFORMADO").upper()[:60],
+            "UF": (d.uf or uf_emit).strip().upper(),
             "CEP": "".join(filter(str.isdigit, d.cep or empresa.cep or "")),
             "cPais": 1058,
             "xPais": "BRASIL",
         }
         if d.complemento:
-            ender_dest["xCpl"] = str(d.complemento).upper()[:60]
+            ender_dest["xCpl"] = str(d.complemento).strip().upper()[:60]
         dest["enderDest"] = ender_dest
 
         v_nf = _r(v_nf_base + tot_v_ipi)  # IPI tributado (não devolução) soma no vNF
@@ -1340,14 +1340,14 @@ class ACBrAPIService:
                 "ide": ide,
                 "emit": {
                     "CNPJ": cnpj_normalize(empresa.cnpj),
-                    "xNome": empresa.razao_social.upper(),
-                    "xFant": (empresa.nome_fantasia or empresa.razao_social).upper(),
+                    "xNome": (empresa.razao_social or "").strip().upper(),
+                    "xFant": ((empresa.nome_fantasia or empresa.razao_social) or "").strip().upper(),
                     "enderEmit": {
-                        "xLgr": (empresa.logradouro or "RUA DO EMISSOR").upper(),
-                        "nro": empresa.numero or "SN",
-                        "xBairro": (empresa.bairro or "CENTRO").upper(),
+                        "xLgr": ((empresa.logradouro or "RUA DO EMISSOR").strip() or "RUA DO EMISSOR").upper(),
+                        "nro": (empresa.numero or "SN").strip() or "SN",
+                        "xBairro": ((empresa.bairro or "CENTRO").strip() or "CENTRO").upper(),
                         "cMun": cod_mun_uf,
-                        "xMun": (empresa.cidade or "SAO PAULO").upper(),
+                        "xMun": ((empresa.cidade or "SAO PAULO").strip() or "SAO PAULO").upper(),
                         "UF": uf_emit,
                         "CEP": "".join(filter(str.isdigit, empresa.cep or "01001000")),
                         "cPais": "1058",

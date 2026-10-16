@@ -60,14 +60,17 @@ def _criar_regra_fiscal_padrao(empresa_id: int, session: Session):
             pis_aliquota=0.0,
             cofins_cst="07",
             cofins_aliquota=0.0,
-            # Reforma Tributária — vigente desde 2026-08-01. Alíquotas
-            # simbólicas (0.9% CBS na fase de transição). Alíquotas reais
-            # devem ser configuradas por cada empresa conforme sua atividade.
-            cbs_cst="000",
-            cbs_cclass_trib="000000",
-            cbs_aliquota=0.9,
-            ibs_uf_aliquota=0.0,
-            ibs_mun_aliquota=0.0,
+            # Reforma Tributária — campos NULL por padrão para omitir o bloco
+            # IBSCBS do payload (_resolver_ibs_cbs só omite se TODOS NULL).
+            # Preencher aqui causava cStat 1023/1026 na 1ª emissão. Padrão
+            # alinhado com Innobyte/Zirale/Denise/Victor/Sabrina (ver memory
+            # project-regra-fiscal-seed-broken-reforma.md). Empresa que quiser
+            # emitir COM Reforma edita a regra na UI depois.
+            cbs_cst=None,
+            cbs_cclass_trib=None,
+            cbs_aliquota=None,
+            ibs_uf_aliquota=None,
+            ibs_mun_aliquota=None,
             regime_monofasico=False,
             credito_presumido=False,
             diferimento=False,
