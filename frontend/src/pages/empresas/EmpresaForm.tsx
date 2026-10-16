@@ -232,6 +232,8 @@ export default function EmpresaForm() {
           });
           setHasLogo(!!emp.has_logo);
           setLogoVersao(emp.logo_versao || 0);
+          // Reflete status atual do ACBr no chip + banner (bug: antes abria sempre amber).
+          setAcbrStatusMsg(emp.acbr_ultimo_status || (emp.acbr_sincronizado ? 'Sincronizado' : ''));
         } else {
           const res = await api.get('/empresas/');
           const emp = res.data.find((e: any) => e.id === Number(id));
@@ -246,6 +248,7 @@ export default function EmpresaForm() {
             emite_nfce: emp.emite_nfce ?? true,
           }));
           setCertAtivo(!!emp.has_certificado);
+          setAcbrStatusMsg(emp.acbr_ultimo_status || (emp.acbr_sincronizado ? 'Sincronizado' : ''));
           setCertMetaExibido({
             vencimento: emp.certificado_vencimento || undefined,
             emissor: emp.certificado_emissor || undefined,
