@@ -3,6 +3,7 @@ import { useNavigate, useParams, Link } from 'react-router-dom';
 import {
   ArrowLeft, Save, UploadCloud, Loader2, Zap, RefreshCw, Hash,
   Eye, EyeOff, Copy, Check, ChevronRight, Image as ImageIcon,
+  CheckCircle2, AlertCircle,
 } from 'lucide-react';
 
 import api from '../../lib/api';
@@ -1214,7 +1215,25 @@ export default function EmpresaForm() {
             {!id && (
               <span className="text-xs text-muted">Salve a empresa primeiro.</span>
             )}
+            {id && !formData.emite_nfe && !formData.emite_nfce && (
+              <span className="text-xs font-bold text-amber-700">
+                Volte à seção 2 e ligue NF-e ou NFC-e antes de ativar.
+              </span>
+            )}
           </div>
+
+          {acbrStatusMsg && (
+            <div
+              className={`mt-3 px-4 py-3 rounded-lg border text-sm font-bold flex items-start gap-2 ${
+                emissaoAtiva
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-red-50 border-red-200 text-red-800'
+              }`}
+            >
+              {emissaoAtiva ? <CheckCircle2 size={16} className="mt-0.5 shrink-0" /> : <AlertCircle size={16} className="mt-0.5 shrink-0" />}
+              <span className="whitespace-pre-wrap break-words">{acbrStatusMsg}</span>
+            </div>
+          )}
 
           {meIsAdmin && (
             <div className="bg-i9-tint border border-i9/30 p-4 rounded-lg flex flex-col gap-2 mt-4">
