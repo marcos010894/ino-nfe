@@ -28,6 +28,17 @@ class Settings(BaseSettings):
     rascunho_ttl_minutos: int = 10
     rascunho_ttl_job_ativo: bool = True
 
+    # Responsável técnico (<infRespTec>) — software house que mantém o emissor.
+    # Vai em TODA NF-e/NFC-e. CNPJ, nome, email e telefone da InnoByte.
+    # UFs tipo PR já rejeitam (cStat 972) quando o grupo falta; SP não rejeita
+    # mas o campo entra na escrituração do contador.
+    # CSRT (idCSRT/CSRT) ainda não é configurado — só algumas SEFAZ exigem (PR
+    # rejeita cStat 975). Quando credenciarmos, cai em acbr_resp_tec_csrt_* por UF.
+    resptec_cnpj: str = "15278447000102"
+    resptec_contato: str = "INNOBYTE LTDA"
+    resptec_email: str = "contato@innofiscal.com.br"
+    resptec_fone: str = "35910256120"
+
     class Config:
         env_file = ".env"
 

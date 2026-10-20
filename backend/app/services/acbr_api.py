@@ -1022,7 +1022,34 @@ class ACBrAPIService:
         if partes_cpl:
             payload["infNFe"]["infAdic"] = {"infCpl": " ".join(partes_cpl)[:5000]}
 
+        # infRespTec — software house. Último grupo de infNFe, antes da
+        # assinatura. UFs como PR já rejeitam cStat 972 quando falta.
+        resp_tec = self._montar_resp_tec()
+        if resp_tec:
+            payload["infNFe"]["infRespTec"] = resp_tec
+
         return payload
+
+    # ------------------------------------------------------------------
+    # Grupo <infRespTec> (software house) — comum a NF-e, NFC-e e devolução.
+    # Dados vêm de settings (env RESPTEC_CNPJ/CONTATO/EMAIL/FONE); defaults
+    # apontam pra InnoByte. Retorna None se qualquer obrigatório estiver vazio
+    # — assim o grupo é omitido em vez de ir mal-formado.
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _montar_resp_tec() -> Optional[Dict[str, Any]]:
+        cnpj = "".join(filter(str.isdigit, (settings.resptec_cnpj or "")))
+        contato = (settings.resptec_contato or "").strip()
+        email = (settings.resptec_email or "").strip()
+        fone = "".join(filter(str.isdigit, (settings.resptec_fone or "")))
+        if not (len(cnpj) == 14 and 2 <= len(contato) <= 60 and 6 <= len(email) <= 60 and 6 <= len(fone) <= 14):
+            return None
+        return {
+            "CNPJ": cnpj,
+            "xContato": contato[:60],
+            "email": email[:60],
+            "fone": fone,
+        }
 
     # ------------------------------------------------------------------
     # Payload de NF-e de DEVOLUÇÃO (mod 55, finNFe=4)
@@ -1399,6 +1426,11 @@ class ACBrAPIService:
                 },
             },
         }
+
+        # infRespTec no mesmo nível de infAdic (último grupo de infNFe).
+        resp_tec = self._montar_resp_tec()
+        if resp_tec:
+            payload["infNFe"]["infRespTec"] = resp_tec
 
         return payload
 
