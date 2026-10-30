@@ -34,3 +34,10 @@
     -webkit-font-smoothing: antialiased;
   }
 }
+
+/* PDV: shake no erro de bipagem */
+@keyframes pdv-shake {
+  20%, 60% { transform: translateX(-6px); }
+  40%, 80% { transform: translateX(6px); }
+}
+.animate-shake { animation: pdv-shake 0.35s; }
