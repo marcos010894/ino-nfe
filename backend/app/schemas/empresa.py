@@ -30,6 +30,10 @@ class EmpresaBase(BaseModel):
     # Liga/desliga por modelo (NT 10 do mockup Cadastro v2). Default True pra retrocompat.
     emite_nfe: bool = True
     emite_nfce: bool = True
+    # Liberação de módulos por empresa (Master Admin).
+    modulo_clientes: bool = True
+    modulo_produtos: bool = True
+    modulo_pdv: bool = True
 
 class EmpresaCreate(EmpresaBase):
     pass

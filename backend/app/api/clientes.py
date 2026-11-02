@@ -57,12 +57,14 @@ def _normalizar_documento(valor: Optional[str]) -> str:
 
 
 def _check_empresa(empresa_id: int, current_user: Usuario, session: Session) -> Empresa:
-    """Guard padrão: dono da empresa ou admin."""
+    """Guard padrão: dono da empresa ou admin, e módulo liberado."""
     empresa = session.get(Empresa, empresa_id)
     if not empresa:
         raise HTTPException(status_code=404, detail="Empresa não encontrada")
     if empresa.usuario_id != current_user.id and not current_user.is_admin:
         raise HTTPException(status_code=403, detail="Sem acesso a esta empresa")
+    if not empresa.modulo_clientes:
+        raise HTTPException(status_code=403, detail="Módulo Clientes não liberado para esta empresa")
     return empresa
 
 

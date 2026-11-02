@@ -73,6 +73,10 @@ class EmpresaAdminResponse(BaseModel):
     tem_certificado: bool = False
     acbr_sincronizado: bool = False
     acbr_ultimo_status: Optional[str] = None
+    # Liberação de módulos (controlado pelo Master Admin)
+    modulo_clientes: bool = True
+    modulo_produtos: bool = True
+    modulo_pdv: bool = True
 
 
 class DonoDetalheResponse(DonoResponse):
@@ -188,6 +192,12 @@ class EmpresaAdminUpdate(BaseModel):
 
 class BloquearBody(BaseModel):
     bloqueada: bool
+
+
+class ModulosBody(BaseModel):
+    modulo_clientes: Optional[bool] = None
+    modulo_produtos: Optional[bool] = None
+    modulo_pdv: Optional[bool] = None
 
 
 class NotasMesBreakdown(BaseModel):
@@ -415,6 +425,9 @@ def listar_empresas_admin(
             tem_certificado=bool(emp.certificado_base64),
             acbr_sincronizado=emp.acbr_sincronizado,
             acbr_ultimo_status=emp.acbr_ultimo_status,
+            modulo_clientes=emp.modulo_clientes,
+            modulo_produtos=emp.modulo_produtos,
+            modulo_pdv=emp.modulo_pdv,
         ))
     return resposta
 
@@ -435,6 +448,35 @@ def bloquear_empresa(
     session.add(empresa)
     session.commit()
     return {"ok": True, "empresa_id": empresa_id, "bloqueada": empresa.bloqueada}
+
+
+@router.patch("/empresas/{empresa_id}/modulos")
+def atualizar_modulos_empresa(
+    empresa_id: int,
+    body: ModulosBody,
+    session: Session = Depends(get_session),
+    _admin: Usuario = Depends(get_current_admin),
+):
+    """Libera/bloqueia os módulos Clientes/Produtos/PDV da empresa.
+    Campos omitidos no body não alteram o flag correspondente."""
+    empresa = session.get(Empresa, empresa_id)
+    if not empresa:
+        raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+    if body.modulo_clientes is not None:
+        empresa.modulo_clientes = body.modulo_clientes
+    if body.modulo_produtos is not None:
+        empresa.modulo_produtos = body.modulo_produtos
+    if body.modulo_pdv is not None:
+        empresa.modulo_pdv = body.modulo_pdv
+    session.add(empresa)
+    session.commit()
+    return {
+        "ok": True,
+        "empresa_id": empresa_id,
+        "modulo_clientes": empresa.modulo_clientes,
+        "modulo_produtos": empresa.modulo_produtos,
+        "modulo_pdv": empresa.modulo_pdv,
+    }
 
 
 @router.delete("/empresas/{empresa_id}")

@@ -26,7 +26,12 @@ type EmpresaAdmin = {
   tem_certificado: boolean;
   acbr_sincronizado: boolean;
   acbr_ultimo_status: string | null;
+  modulo_clientes: boolean;
+  modulo_produtos: boolean;
+  modulo_pdv: boolean;
 };
+
+type ModuloKey = 'modulo_clientes' | 'modulo_produtos' | 'modulo_pdv';
 
 type Filtro = 'todas' | 'vence30' | 'vencidos' | 'sem_cert' | 'bloqueadas' | 'acbr_inativo' | 'lixeira';
 
@@ -228,6 +233,19 @@ export default function EmpresasAdmin() {
         }
       },
     });
+  };
+
+  const toggleModulo = async (emp: EmpresaAdmin, modulo: ModuloKey) => {
+    const novo = !emp[modulo];
+    // Optimistic UI: atualiza localmente antes do PATCH
+    setEmpresas(prev => prev.map(e => e.id === emp.id ? { ...e, [modulo]: novo } : e));
+    try {
+      await api.patch(`/admin/empresas/${emp.id}/modulos`, { [modulo]: novo });
+    } catch (err: any) {
+      // Reverte em caso de erro
+      setEmpresas(prev => prev.map(e => e.id === emp.id ? { ...e, [modulo]: !novo } : e));
+      setBanner({ tipo: 'erro', msg: err?.response?.data?.detail || 'Erro ao atualizar módulo.' });
+    }
   };
 
   const deletar = (emp: EmpresaAdmin) => {
@@ -433,6 +451,7 @@ export default function EmpresasAdmin() {
                   <th className="px-4 py-3">CNPJ</th>
                   <th className="px-4 py-3">Certificado A1</th>
                   <th className="px-4 py-3">ACBr</th>
+                  <th className="px-4 py-3 text-center">Módulos</th>
                   <th className="px-4 py-3 text-right">Notas mês</th>
                   <th className="px-4 py-3 text-center">Acessar</th>
                   <th className="px-4 py-3 text-right">Ações</th>
@@ -458,6 +477,33 @@ export default function EmpresasAdmin() {
                       ) : (
                         <span className="text-xs px-2 py-0.5 rounded bg-neutral-500/10 text-neutral-500 border border-neutral-500/20 font-bold">Inativo</span>
                       )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center justify-center gap-1">
+                        {([
+                          ['modulo_clientes', 'C', 'Clientes'],
+                          ['modulo_produtos', 'P', 'Produtos'],
+                          ['modulo_pdv', 'V', 'PDV'],
+                        ] as [ModuloKey, string, string][]).map(([key, letter, label]) => {
+                          const on = emp[key];
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              onClick={() => toggleModulo(emp, key)}
+                              disabled={!!emp.deletada_em}
+                              title={`${label}: ${on ? 'liberado — clique pra bloquear' : 'bloqueado — clique pra liberar'}`}
+                              className={`w-6 h-6 rounded text-[11px] font-extrabold border transition-colors disabled:opacity-30 ${
+                                on
+                                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500 hover:bg-emerald-500/25'
+                                  : 'bg-neutral-500/10 border-neutral-500/30 text-neutral-500 hover:bg-neutral-500/20'
+                              }`}
+                            >
+                              {letter}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-xs">{emp.total_notas_mes}</td>
                     <td className="px-4 py-3 text-center">

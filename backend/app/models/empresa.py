@@ -84,6 +84,15 @@ class Empresa(SQLModel, table=True):
     emite_nfe: bool = Field(default=True)
     emite_nfce: bool = Field(default=True)
 
+    # Liberação de módulos por empresa (controlado pelo Master Admin).
+    # Default True pra retrocompat — empresas antigas continuam com tudo liberado.
+    # Quando desligado:
+    # - rotas /empresas/{id}/clientes|produtos|pdv devolvem 403
+    # - frontend esconde o item no menu se NENHUMA empresa do usuário tem o módulo
+    modulo_clientes: bool = Field(default=True)
+    modulo_produtos: bool = Field(default=True)
+    modulo_pdv: bool = Field(default=True)
+
     # Logomarca (NT 8 do mockup). Arquivo em disco em
     # storage/logos/{empresa_id}/{original,a4,cupom}.png.
     # logo_versao é incrementado a cada upload e usado como cache-buster

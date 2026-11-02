@@ -5,6 +5,11 @@ import { isAuthenticated, removeToken } from '../lib/auth';
 import api from '../lib/api';
 
 type MeUser = { nome: string; email: string; is_admin?: boolean };
+type EmpresaModulos = {
+  modulo_clientes?: boolean;
+  modulo_produtos?: boolean;
+  modulo_pdv?: boolean;
+};
 
 // Chave de persistência por usuário. Cobre o caso de trocar de login no mesmo
 // browser sem carregar a preferência do usuário anterior.
@@ -16,6 +21,14 @@ export default function Layout() {
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<MeUser | null>(null);
   const [collapsed, setCollapsed] = useState<boolean>(false);
+  // União dos módulos liberados em QUALQUER empresa do usuário. Vazio enquanto
+  // não carrega — ao menos uma empresa libera o módulo = item do menu aparece.
+  // Admin tem acesso irrestrito (vê tudo).
+  const [modulos, setModulos] = useState<{ clientes: boolean; produtos: boolean; pdv: boolean }>({
+    clientes: false,
+    produtos: false,
+    pdv: false,
+  });
 
   useEffect(() => {
     if (!isAuthenticated()) {
@@ -30,6 +43,21 @@ export default function Layout() {
         const stored = localStorage.getItem(storageKeyFor(res.data.email));
         setCollapsed(stored === 'true');
         setLoading(false);
+        // Busca empresas pra saber quais módulos aparecem no menu. Admin vê
+        // tudo direto, sem precisar desse fetch.
+        if (!res.data.is_admin) {
+          api.get('/empresas/').then(r => {
+            const lista: EmpresaModulos[] = r.data || [];
+            setModulos({
+              clientes: lista.some(e => e.modulo_clientes !== false),
+              produtos: lista.some(e => e.modulo_produtos !== false),
+              pdv: lista.some(e => e.modulo_pdv !== false),
+            });
+          }).catch(() => {
+            // Fallback: mostra tudo (comportamento legado) se endpoint falhar
+            setModulos({ clientes: true, produtos: true, pdv: true });
+          });
+        }
       })
       .catch(() => {
         removeToken();
@@ -57,20 +85,25 @@ export default function Layout() {
     navigate('/login');
   };
 
+  // Admin vê todos os módulos sempre. Dono só vê os que estão liberados em
+  // pelo menos uma das empresas dele.
+  const verModulo = (key: 'clientes' | 'produtos' | 'pdv') =>
+    !!user.is_admin || modulos[key];
+
   const allNavItems = [
-    { name: 'Dashboard', path: '/', icon: <LayoutDashboard size={18} />, adminOnly: false },
-    { name: 'Empresas', path: '/empresas', icon: <Building2 size={18} />, adminOnly: false },
-    { name: 'Clientes', path: '/clientes', icon: <Users size={18} />, adminOnly: false },
-    { name: 'Produtos', path: '/produtos', icon: <Package size={18} />, adminOnly: false },
-    { name: 'PDV', path: '/pdv', icon: <ShoppingCart size={18} />, adminOnly: false },
-    { name: 'Emitir Nota', path: '/emitir', icon: <FileText size={18} />, adminOnly: false },
-    { name: 'Emitir Devolução', path: '/emitir/devolucao', icon: <Undo2 size={18} />, adminOnly: false },
-    { name: 'Documentos', path: '/documentos', icon: <Files size={18} />, adminOnly: false },
-    { name: 'Notas Recebidas', path: '/documentos/rascunhos', icon: <FileText size={18} />, adminOnly: false },
-    { name: 'Admin · Dashboard', path: '/admin/dashboard', icon: <Gauge size={18} />, adminOnly: true },
-    { name: 'Admin · Empresas', path: '/admin/empresas', icon: <ShieldCheck size={18} />, adminOnly: true },
+    { name: 'Dashboard', path: '/', icon: <LayoutDashboard size={18} />, adminOnly: false, show: true },
+    { name: 'Empresas', path: '/empresas', icon: <Building2 size={18} />, adminOnly: false, show: true },
+    { name: 'Clientes', path: '/clientes', icon: <Users size={18} />, adminOnly: false, show: verModulo('clientes') },
+    { name: 'Produtos', path: '/produtos', icon: <Package size={18} />, adminOnly: false, show: verModulo('produtos') },
+    { name: 'PDV', path: '/pdv', icon: <ShoppingCart size={18} />, adminOnly: false, show: verModulo('pdv') },
+    { name: 'Emitir Nota', path: '/emitir', icon: <FileText size={18} />, adminOnly: false, show: true },
+    { name: 'Emitir Devolução', path: '/emitir/devolucao', icon: <Undo2 size={18} />, adminOnly: false, show: true },
+    { name: 'Documentos', path: '/documentos', icon: <Files size={18} />, adminOnly: false, show: true },
+    { name: 'Notas Recebidas', path: '/documentos/rascunhos', icon: <FileText size={18} />, adminOnly: false, show: true },
+    { name: 'Admin · Dashboard', path: '/admin/dashboard', icon: <Gauge size={18} />, adminOnly: true, show: true },
+    { name: 'Admin · Empresas', path: '/admin/empresas', icon: <ShieldCheck size={18} />, adminOnly: true, show: true },
   ];
-  const navItems = allNavItems.filter(item => !item.adminOnly || user.is_admin);
+  const navItems = allNavItems.filter(item => item.show && (!item.adminOnly || user.is_admin));
 
   const sidebarWidth = collapsed ? 'md:w-16' : 'md:w-64';
 

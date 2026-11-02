@@ -38,6 +38,8 @@ def _verificar_empresa(empresa_id: int, session: Session, user: Usuario) -> Empr
         raise HTTPException(status_code=410, detail="Empresa deletada.")
     if empresa.bloqueada:
         raise HTTPException(status_code=403, detail="Empresa bloqueada.")
+    if not empresa.modulo_produtos:
+        raise HTTPException(status_code=403, detail="Módulo Produtos não liberado para esta empresa.")
     return empresa
 
 
