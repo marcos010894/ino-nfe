@@ -155,12 +155,15 @@ function PaymentRow({
   onEdit: (patch: Partial<Payment>) => void;
   onRemove: () => void;
 }) {
-  // Input semi-controlado: exibe o que o usuário digita livremente.
-  // Só parseia e reformata ao sair do campo (blur), não a cada tecla.
+  // Input semi-controlado: digita livre, status atualiza em tempo real,
+  // mas o campo não reformata enquanto o usuário está nele (isFocusedRef).
   const [display, setDisplay] = useState(() => fromCents(payment.amount));
+  const isFocusedRef = useRef(false);
 
   useEffect(() => {
-    setDisplay(fromCents(payment.amount));
+    if (!isFocusedRef.current) {
+      setDisplay(fromCents(payment.amount));
+    }
   }, [payment.amount]);
 
   const showParc = payment.method === 'credito';
@@ -170,9 +173,13 @@ function PaymentRow({
       <input
         id={`pay-amt-${payment.id}`}
         value={display}
-        onChange={(e) => setDisplay(e.target.value)}
-        onFocus={(e) => e.target.select()}
+        onChange={(e) => {
+          setDisplay(e.target.value);
+          onEdit({ amount: toCents(e.target.value) }); // status live
+        }}
+        onFocus={(e) => { isFocusedRef.current = true; e.target.select(); }}
         onBlur={(e) => {
+          isFocusedRef.current = false;
           const cents = toCents(e.target.value);
           onEdit({ amount: cents });
           setDisplay(fromCents(cents));
