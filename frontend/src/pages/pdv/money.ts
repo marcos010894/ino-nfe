@@ -9,6 +9,8 @@ export function toCents(input: number | string | null | undefined): number {
   if (!s) return 0;
   if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
   else if ((s.match(/\./g) || []).length > 1) s = s.replace(/\./g, '');
+  // "1.500" → separador de milhar sem vírgula (exatamente 3 dígitos após o ponto)
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
   const n = Number(s.replace(/[^\d.-]/g, ''));
   return Number.isFinite(n) ? Math.round(n * 100) : 0;
 }

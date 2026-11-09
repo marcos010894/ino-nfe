@@ -1,7 +1,7 @@
 // Coluna de pagamento: 4 métodos primários (grid) + 2 secundários (link),
 // lista de linhas de pagamento (scroll interno), status (falta/ok/troco/excesso).
 
-import type { ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Banknote, CreditCard, Wallet, X, Zap } from 'lucide-react';
 import { fromCents, toCents } from '../money';
 import type { Method, Payment, PayState } from '../types';
@@ -39,6 +39,22 @@ export default function PaymentCard({
   const falta = Math.max(0, total - paid);
   const excesso = Math.max(0, paid - total);
   const activeMethods = new Set(payments.map((p) => p.method));
+
+  // Focus automático no input do último pagamento adicionado
+  const prevLenRef = useRef(payments.length);
+  useEffect(() => {
+    if (payments.length > prevLenRef.current) {
+      const last = payments[payments.length - 1];
+      if (last) {
+        const el = document.getElementById(`pay-amt-${last.id}`);
+        if (el instanceof HTMLInputElement) {
+          el.focus();
+          el.select();
+        }
+      }
+    }
+    prevLenRef.current = payments.length;
+  }, [payments]);
 
   function suggested() {
     return Math.max(0, total - paid);
@@ -168,13 +184,28 @@ function PaymentRow({
   onEdit: (patch: Partial<Payment>) => void;
   onRemove: () => void;
 }) {
+  // Input semi-controlado: exibe o que o usuário digita livremente.
+  // Só parseia e reformata ao sair do campo (blur), não a cada tecla.
+  const [display, setDisplay] = useState(() => fromCents(payment.amount));
+
+  useEffect(() => {
+    setDisplay(fromCents(payment.amount));
+  }, [payment.amount]);
+
   const showParc = payment.method === 'credito';
   return (
     <div className="flex items-center gap-2 bg-[color:var(--bg)] rounded-lg px-2 py-1.5">
       <div className="text-sm font-bold text-ink w-20 shrink-0">{labelFor(payment.method)}</div>
       <input
-        value={fromCents(payment.amount)}
-        onChange={(e) => onEdit({ amount: toCents(e.target.value) })}
+        id={`pay-amt-${payment.id}`}
+        value={display}
+        onChange={(e) => setDisplay(e.target.value)}
+        onFocus={(e) => e.target.select()}
+        onBlur={(e) => {
+          const cents = toCents(e.target.value);
+          onEdit({ amount: cents });
+          setDisplay(fromCents(cents));
+        }}
         className="flex-1 min-w-0 h-9 px-2 rounded-md border border-line bg-card text-right font-semibold"
         inputMode="decimal"
       />
