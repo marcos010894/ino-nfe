@@ -59,8 +59,14 @@ export default function PaymentCard({
                 key={m.key}
                 type="button"
                 aria-pressed={isActive}
-                onClick={() => onAdd(m.key, suggested())}
-                disabled={payments.length >= 20}
+                onClick={() => {
+                  if (isActive) {
+                    payments.filter((p) => p.method === m.key).forEach((p) => onRemove(p.id));
+                  } else {
+                    onAdd(m.key, suggested());
+                  }
+                }}
+                disabled={!isActive && payments.length >= 20}
                 className={
                   isActive
                     ? 'h-11 rounded-lg bg-i9 border border-i9 text-white font-bold text-sm inline-flex items-center justify-center gap-2 shadow-sm ring-2 ring-i9/30 transition-colors disabled:opacity-40'
@@ -81,8 +87,14 @@ export default function PaymentCard({
                 key={m.key}
                 type="button"
                 aria-pressed={isActive}
-                onClick={() => onAdd(m.key, suggested())}
-                disabled={payments.length >= 20}
+                onClick={() => {
+                  if (isActive) {
+                    payments.filter((p) => p.method === m.key).forEach((p) => onRemove(p.id));
+                  } else {
+                    onAdd(m.key, suggested());
+                  }
+                }}
+                disabled={!isActive && payments.length >= 20}
                 className={
                   isActive
                     ? 'h-9 px-3 rounded-full border border-i9 bg-i9 text-white text-sm font-semibold inline-flex items-center gap-1.5 shadow-sm transition-colors disabled:opacity-40'
