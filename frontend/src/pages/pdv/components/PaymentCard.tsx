@@ -38,7 +38,6 @@ export default function PaymentCard({
   const secondary = METHODS.filter((m) => !m.primary);
   const falta = Math.max(0, total - paid);
   const excesso = Math.max(0, paid - total);
-  const activeMethods = new Set(payments.map((p) => p.method));
 
   // Focus automático no input do último pagamento adicionado
   const prevLenRef = useRef(payments.length);
@@ -68,60 +67,32 @@ export default function PaymentCard({
 
       <div className="px-3.5 py-3 shrink-0">
         <div className="grid grid-cols-2 gap-2">
-          {primary.map((m) => {
-            const isActive = activeMethods.has(m.key);
-            return (
-              <button
-                key={m.key}
-                type="button"
-                aria-pressed={isActive}
-                onClick={() => {
-                  if (isActive) {
-                    payments.filter((p) => p.method === m.key).forEach((p) => onRemove(p.id));
-                  } else {
-                    onAdd(m.key, suggested());
-                  }
-                }}
-                disabled={!isActive && payments.length >= 20}
-                className={
-                  isActive
-                    ? 'h-11 rounded-lg bg-i9 border border-i9 text-white font-bold text-sm inline-flex items-center justify-center gap-2 shadow-sm ring-2 ring-i9/30 transition-colors disabled:opacity-40'
-                    : 'h-11 rounded-lg bg-card border border-line text-ink font-bold text-sm inline-flex items-center justify-center gap-2 hover:border-i9 hover:bg-i9-tint hover:text-i9 transition-colors disabled:opacity-40'
-                }
-              >
-                {m.icon}
-                {m.label}
-              </button>
-            );
-          })}
+          {primary.map((m) => (
+            <button
+              key={m.key}
+              type="button"
+              onClick={() => { if (suggested() > 0) onAdd(m.key, suggested()); }}
+              disabled={payments.length >= 20 || suggested() <= 0}
+              className="h-11 rounded-lg bg-card border border-line text-ink font-bold text-sm inline-flex items-center justify-center gap-2 hover:border-i9 hover:bg-i9-tint hover:text-i9 transition-colors disabled:opacity-40"
+            >
+              {m.icon}
+              {m.label}
+            </button>
+          ))}
         </div>
         <div className="flex flex-wrap gap-2 mt-2">
-          {secondary.map((m) => {
-            const isActive = activeMethods.has(m.key);
-            return (
-              <button
-                key={m.key}
-                type="button"
-                aria-pressed={isActive}
-                onClick={() => {
-                  if (isActive) {
-                    payments.filter((p) => p.method === m.key).forEach((p) => onRemove(p.id));
-                  } else {
-                    onAdd(m.key, suggested());
-                  }
-                }}
-                disabled={!isActive && payments.length >= 20}
-                className={
-                  isActive
-                    ? 'h-9 px-3 rounded-full border border-i9 bg-i9 text-white text-sm font-semibold inline-flex items-center gap-1.5 shadow-sm transition-colors disabled:opacity-40'
-                    : 'h-9 px-3 rounded-full border border-line bg-card text-sm font-semibold text-muted hover:border-i9 hover:text-i9 inline-flex items-center gap-1.5 transition-colors disabled:opacity-40'
-                }
-              >
-                {m.icon}
-                {m.label}
-              </button>
-            );
-          })}
+          {secondary.map((m) => (
+            <button
+              key={m.key}
+              type="button"
+              onClick={() => { if (suggested() > 0) onAdd(m.key, suggested()); }}
+              disabled={payments.length >= 20 || suggested() <= 0}
+              className="h-9 px-3 rounded-full border border-line bg-card text-sm font-semibold text-muted hover:border-i9 hover:text-i9 inline-flex items-center gap-1.5 transition-colors disabled:opacity-40"
+            >
+              {m.icon}
+              {m.label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -206,7 +177,7 @@ function PaymentRow({
           onEdit({ amount: cents });
           setDisplay(fromCents(cents));
         }}
-        className="flex-1 min-w-0 h-9 px-2 rounded-md border border-line bg-card text-right font-semibold"
+        className="flex-1 min-w-0 h-9 px-2 rounded-md border border-i9/40 bg-card text-right font-bold text-base focus:border-i9 focus:outline-none"
         inputMode="decimal"
       />
       {showParc && (
