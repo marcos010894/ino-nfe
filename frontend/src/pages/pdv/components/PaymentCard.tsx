@@ -1,5 +1,6 @@
-// Coluna de pagamento: 4 métodos primários (grid) + 2 secundários (link),
-// lista de linhas de pagamento (scroll interno), status (falta/ok/troco/excesso).
+// Coluna de pagamento: 4 métodos primários (grid 2×2) + 2 secundários,
+// linhas de pagamento que crescem naturalmente, status (falta/ok/troco).
+// O card inteiro é overflow-auto — sem área interna squishada.
 
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Banknote, CreditCard, Wallet, X, Zap } from 'lucide-react';
@@ -7,12 +8,12 @@ import { fromCents, toCents } from '../money';
 import type { Method, Payment, PayState } from '../types';
 
 const METHODS: { key: Method; label: string; icon: ReactElement; primary: boolean }[] = [
-  { key: 'pix', label: 'PIX', icon: <Zap size={16} />, primary: true },
-  { key: 'dinheiro', label: 'Dinheiro', icon: <Banknote size={16} />, primary: true },
-  { key: 'credito', label: 'Crédito', icon: <CreditCard size={16} />, primary: true },
-  { key: 'debito', label: 'Débito', icon: <CreditCard size={16} />, primary: true },
-  { key: 'crediario', label: 'Crediário', icon: <Wallet size={16} />, primary: false },
-  { key: 'vale', label: 'Vale-troca', icon: <Wallet size={16} />, primary: false },
+  { key: 'pix',       label: 'PIX',        icon: <Zap size={18} />,        primary: true  },
+  { key: 'dinheiro',  label: 'Dinheiro',   icon: <Banknote size={18} />,   primary: true  },
+  { key: 'credito',   label: 'Crédito',    icon: <CreditCard size={18} />, primary: true  },
+  { key: 'debito',    label: 'Débito',     icon: <CreditCard size={18} />, primary: true  },
+  { key: 'crediario', label: 'Crediário',  icon: <Wallet size={18} />,     primary: false },
+  { key: 'vale',      label: 'Vale-troca', icon: <Wallet size={18} />,     primary: false },
 ];
 
 export default function PaymentCard({
@@ -34,10 +35,9 @@ export default function PaymentCard({
   onEdit: (id: number, patch: Partial<Payment>) => void;
   onRemove: (id: number) => void;
 }) {
-  const primary = METHODS.filter((m) => m.primary);
+  const primary   = METHODS.filter((m) =>  m.primary);
   const secondary = METHODS.filter((m) => !m.primary);
-  const falta = Math.max(0, total - paid);
-  const excesso = Math.max(0, paid - total);
+  const remaining = Math.max(0, total - paid);
 
   // Focus automático no input do último pagamento adicionado
   const prevLenRef = useRef(payments.length);
@@ -49,100 +49,86 @@ export default function PaymentCard({
         if (el instanceof HTMLInputElement) {
           el.focus();
           el.select();
+          el.scrollIntoView({ block: 'nearest' });
         }
       }
     }
     prevLenRef.current = payments.length;
   }, [payments]);
 
-  function suggested() {
-    return Math.max(0, total - paid);
-  }
-
   return (
-    <div className="bg-card border border-line-soft rounded-2xl flex flex-col flex-1 min-h-0 overflow-hidden">
-      <div className="px-3.5 py-2.5 border-b border-line-soft shrink-0">
-        <div className="text-xs font-bold uppercase tracking-wider text-muted">Pagamento</div>
+    // Card cresce com o conteúdo e o card inteiro scrolla — igual ao mockup HTML
+    <div className="bg-card border border-line-soft rounded-2xl flex-1 min-h-0 overflow-auto p-5 flex flex-col gap-4">
+
+      <p className="text-sm font-bold text-ink m-0">Como o cliente vai pagar?</p>
+
+      {/* Grid 2×2 — métodos primários */}
+      <div className="grid grid-cols-2 gap-2">
+        {primary.map((m) => (
+          <button
+            key={m.key}
+            type="button"
+            onClick={() => { if (remaining > 0) onAdd(m.key, remaining); }}
+            disabled={payments.length >= 20 || remaining <= 0}
+            className="h-14 rounded-xl border border-line bg-card text-ink font-bold text-sm inline-flex items-center justify-center gap-2 hover:border-i9 hover:bg-i9-tint hover:text-i9 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {m.icon}
+            {m.label}
+          </button>
+        ))}
       </div>
 
-      <div className="px-3.5 py-3 shrink-0">
-        <div className="grid grid-cols-2 gap-2">
-          {primary.map((m) => (
-            <button
-              key={m.key}
-              type="button"
-              onClick={() => { if (suggested() > 0) onAdd(m.key, suggested()); }}
-              disabled={payments.length >= 20 || suggested() <= 0}
-              className="h-11 rounded-lg bg-card border border-line text-ink font-bold text-sm inline-flex items-center justify-center gap-2 hover:border-i9 hover:bg-i9-tint hover:text-i9 transition-colors disabled:opacity-40"
-            >
-              {m.icon}
-              {m.label}
-            </button>
-          ))}
-        </div>
-        <div className="flex flex-wrap gap-2 mt-2">
+      {/* Secundários — link style */}
+      {secondary.length > 0 && (
+        <div className="flex gap-2 flex-wrap">
           {secondary.map((m) => (
             <button
               key={m.key}
               type="button"
-              onClick={() => { if (suggested() > 0) onAdd(m.key, suggested()); }}
-              disabled={payments.length >= 20 || suggested() <= 0}
-              className="h-9 px-3 rounded-full border border-line bg-card text-sm font-semibold text-muted hover:border-i9 hover:text-i9 inline-flex items-center gap-1.5 transition-colors disabled:opacity-40"
+              onClick={() => { if (remaining > 0) onAdd(m.key, remaining); }}
+              disabled={payments.length >= 20 || remaining <= 0}
+              className="h-9 px-4 rounded-full border border-line bg-card text-sm font-semibold text-muted hover:border-i9 hover:text-i9 inline-flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {m.icon}
               {m.label}
             </button>
           ))}
         </div>
-      </div>
+      )}
 
-      <div className="flex-1 min-h-0 overflow-auto px-3.5">
-        {payments.length === 0 ? (
-          <div className="text-sm text-muted py-6 text-center">
-            Clique num método pra adicionar
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2 pb-2">
-            {payments.map((p) => (
-              <PaymentRow
-                key={p.id}
-                payment={p}
-                onEdit={(patch) => onEdit(p.id, patch)}
-                onRemove={() => onRemove(p.id)}
-              />
-            ))}
-          </div>
-        )}
-      </div>
+      {/* Linhas de pagamento — crescem naturalmente, sem wrapper scroll */}
+      {payments.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {payments.map((p) => (
+            <PaymentRow
+              key={p.id}
+              payment={p}
+              onEdit={(patch) => onEdit(p.id, patch)}
+              onRemove={() => onRemove(p.id)}
+            />
+          ))}
+        </div>
+      )}
 
-      <div className="shrink-0 px-3.5 py-3 border-t border-line-soft text-sm">
-        <div className="flex items-center justify-between">
-          <span className="text-muted">Total</span>
-          <span className="font-semibold">R$ {fromCents(total)}</span>
-        </div>
-        <div className="flex items-center justify-between mt-1">
-          <span className="text-muted">Pago</span>
-          <span className="font-semibold">R$ {fromCents(paid)}</span>
-        </div>
-        <StatusBar
-          payState={payState}
-          falta={falta}
-          excesso={excesso}
-          change={change}
-        />
-      </div>
+      {/* Status: falta / ok / troco / excesso */}
+      <StatusBar
+        payState={payState}
+        falta={Math.max(0, total - paid)}
+        excesso={Math.max(0, paid - total)}
+        change={change}
+      />
     </div>
   );
 }
 
 function labelFor(m: Method): string {
   switch (m) {
-    case 'pix': return 'PIX';
-    case 'dinheiro': return 'Dinheiro';
-    case 'credito': return 'Crédito';
-    case 'debito': return 'Débito';
+    case 'pix':       return 'PIX';
+    case 'dinheiro':  return 'Dinheiro';
+    case 'credito':   return 'Crédito';
+    case 'debito':    return 'Débito';
     case 'crediario': return 'Crediário';
-    case 'vale': return 'Vale-troca';
+    case 'vale':      return 'Vale-troca';
   }
 }
 
@@ -156,7 +142,7 @@ function PaymentRow({
   onRemove: () => void;
 }) {
   // Input semi-controlado: digita livre, status atualiza em tempo real,
-  // mas o campo não reformata enquanto o usuário está nele (isFocusedRef).
+  // sem reformatar enquanto o usuário está no campo (isFocusedRef).
   const [display, setDisplay] = useState(() => fromCents(payment.amount));
   const isFocusedRef = useRef(false);
 
@@ -167,15 +153,36 @@ function PaymentRow({
   }, [payment.amount]);
 
   const showParc = payment.method === 'credito';
+
   return (
-    <div className="flex items-center gap-2 bg-[color:var(--bg)] rounded-lg px-2 py-1.5">
-      <div className="text-sm font-bold text-ink w-20 shrink-0">{labelFor(payment.method)}</div>
+    <div className="grid gap-2 items-center rounded-xl bg-surface-2 border border-line px-3 py-1.5"
+         style={{ gridTemplateColumns: '1fr 128px 36px' }}>
+
+      {/* Nome + ícone (+ parcelas se crédito) */}
+      <div className="flex items-center gap-2 font-bold text-sm text-ink min-w-0">
+        {labelFor(payment.method)}
+        {showParc && (
+          <select
+            value={payment.inst}
+            onChange={(e) => onEdit({ inst: parseInt(e.target.value, 10) })}
+            className="h-7 px-1.5 rounded-md border border-line bg-card text-xs font-semibold"
+          >
+            {[1, 2, 3, 4, 5, 6].map((n) => (
+              <option key={n} value={n}>
+                {n}× {payment.amount > 0 ? `R$ ${fromCents(Math.round(payment.amount / n))}` : ''}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      {/* Valor — input com borda azul clara, destaque */}
       <input
         id={`pay-amt-${payment.id}`}
         value={display}
         onChange={(e) => {
           setDisplay(e.target.value);
-          onEdit({ amount: toCents(e.target.value) }); // status live
+          onEdit({ amount: toCents(e.target.value) });
         }}
         onFocus={(e) => { isFocusedRef.current = true; e.target.select(); }}
         onBlur={(e) => {
@@ -184,26 +191,15 @@ function PaymentRow({
           onEdit({ amount: cents });
           setDisplay(fromCents(cents));
         }}
-        className="flex-1 min-w-0 h-9 px-2 rounded-md border border-i9/40 bg-card text-right font-bold text-base focus:border-i9 focus:outline-none"
+        className="h-10 w-full rounded-lg border border-i9/50 bg-card text-right px-2.5 font-extrabold text-base focus:border-i9 focus:outline-none"
         inputMode="decimal"
       />
-      {showParc && (
-        <select
-          value={payment.inst}
-          onChange={(e) => onEdit({ inst: parseInt(e.target.value, 10) })}
-          className="h-9 px-1.5 rounded-md border border-line bg-card text-xs font-semibold shrink-0"
-        >
-          {[1, 2, 3, 4, 5, 6].map((n) => (
-            <option key={n} value={n}>
-              {n}× {payment.amount > 0 ? `R$ ${fromCents(Math.round(payment.amount / n))}` : ''}
-            </option>
-          ))}
-        </select>
-      )}
+
+      {/* Remover */}
       <button
         type="button"
         onClick={onRemove}
-        className="w-8 h-8 rounded-md text-muted hover:bg-warn-tint hover:text-warn grid place-items-center shrink-0"
+        className="w-9 h-9 rounded-lg text-muted hover:bg-warn-tint hover:text-warn grid place-items-center"
       >
         <X size={14} />
       </button>
@@ -225,29 +221,31 @@ function StatusBar({
   if (payState === 'empty') return null;
   if (payState === 'falta') {
     return (
-      <div className="mt-2 px-2 py-1.5 rounded-md bg-warn-tint text-warn font-bold text-sm text-center">
-        Falta R$ {fromCents(falta)}
+      <div className="px-3 py-2.5 rounded-xl bg-warn-tint text-warn font-bold text-sm flex justify-between">
+        <span>Falta pagar</span>
+        <span>R$ {fromCents(falta)}</span>
       </div>
     );
   }
   if (payState === 'ok') {
     return (
-      <div className="mt-2 px-2 py-1.5 rounded-md bg-ok-tint text-ok font-bold text-sm text-center">
-        Pagamento completo
+      <div className="px-3 py-2.5 rounded-xl bg-ok-tint text-ok font-bold text-sm text-center">
+        Pagamento completo ✓
       </div>
     );
   }
   if (payState === 'troco') {
     return (
-      <div className="mt-2 px-2 py-1.5 rounded-md bg-ok-tint text-ok font-bold text-sm text-center">
-        Troco R$ {fromCents(change)}
+      <div className="px-3 py-2.5 rounded-xl bg-ok-tint text-ok font-bold text-sm flex justify-between">
+        <span>Troco</span>
+        <span>R$ {fromCents(change)}</span>
       </div>
     );
   }
-  // excesso
   return (
-    <div className="mt-2 px-2 py-1.5 rounded-md bg-warn-tint text-warn font-bold text-sm text-center">
-      Excesso R$ {fromCents(excesso)} — ajuste os pagamentos
+    <div className="px-3 py-2.5 rounded-xl bg-warn-tint text-warn font-bold text-sm flex justify-between">
+      <span>Passou do total</span>
+      <span>+ R$ {fromCents(excesso)}</span>
     </div>
   );
 }

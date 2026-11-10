@@ -677,6 +677,7 @@ class ACBrAPIService:
         tot_v_cbs = 0.0
         tot_v_ibs_uf = 0.0
         tot_v_ibs_mun = 0.0
+        tot_v_bc_ibscbs = 0.0
         tot_v_is = 0.0
         tot_v_tot_trib = 0.0
 
@@ -779,6 +780,7 @@ class ACBrAPIService:
                 tot_v_cbs += float(_gib.get("gCBS", {}).get("vCBS", 0.0) or 0.0)
                 tot_v_ibs_uf += float(_gib.get("gIBSUF", {}).get("vIBSUF", 0.0) or 0.0)
                 tot_v_ibs_mun += float(_gib.get("gIBSMun", {}).get("vIBSMun", 0.0) or 0.0)
+                tot_v_bc_ibscbs += float(_gib.get("vBC", 0.0) or 0.0)
             if is_grp:
                 tot_v_is += float(is_grp.get("vIS", 0.0) or 0.0)
 
@@ -989,6 +991,23 @@ class ACBrAPIService:
                         "vNF": v_nf,
                         "vTotTrib": _r(tot_v_tot_trib),
                     },
+                    **({"IBSCBSTot": {
+                        "vBCIBSCBS": _r(tot_v_bc_ibscbs),
+                        "gIBS": {
+                            "vIBS": _r(tot_v_ibs_uf + tot_v_ibs_mun),
+                            "vCredPres": 0.0,
+                            "vCredPresCondSus": 0.0,
+                            "gIBSUF": {"vIBSUF": _r(tot_v_ibs_uf), "vDif": 0.0, "vDevTrib": 0.0},
+                            "gIBSMun": {"vIBSMun": _r(tot_v_ibs_mun), "vDif": 0.0, "vDevTrib": 0.0},
+                        },
+                        "gCBS": {
+                            "vCBS": _r(tot_v_cbs),
+                            "vCredPres": 0.0,
+                            "vCredPresCondSus": 0.0,
+                            "vDif": 0.0,
+                            "vDevTrib": 0.0,
+                        },
+                    }} if (tot_v_cbs + tot_v_ibs_uf + tot_v_ibs_mun) > 0 else {}),
                 },
                 "transp": {"modFrete": 9},
                 "pag": self._montar_pag(det_pag, soma_v_pag, v_nf),
