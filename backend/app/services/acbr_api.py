@@ -836,6 +836,10 @@ class ACBrAPIService:
         cliente = venda.get("cliente") or {}
         cpf = "".join(filter(str.isdigit, cliente.get("cpf") or ""))
         cnpj_cli = cnpj_normalize(cliente.get("cnpj") or "")
+        # Fallback: CNPJ enviado no campo "cpf" (InnoSystem/PDV pode mandar 14 dígitos em cpf)
+        if len(cpf) == 14 and not cnpj_cli:
+            cnpj_cli = cpf
+            cpf = ""
         if cpf and len(cpf) == 11:
             dest = {"CPF": cpf, "xNome": cliente.get("nome", "CONSUMIDOR").upper(), "indIEDest": 9}
         elif cnpj_cli and len(cnpj_cli) == 14:
