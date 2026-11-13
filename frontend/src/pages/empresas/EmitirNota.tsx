@@ -153,10 +153,12 @@ export default function EmitirNota() {
   // o modal "Editar todos". Enviado via PATCH /endereco antes de emitir.
   const [cpfEdit, setCpfEdit] = useState<string>('');
   const [numeroEdit, setNumeroEdit] = useState<string>('');
+  const [ieEdit, setIeEdit] = useState<string>('');
   useEffect(() => {
     // Reseta ao trocar de rascunho.
     setCpfEdit('');
     setNumeroEdit('');
+    setIeEdit('');
     setModeloEscolhido(null);
   }, [rascunho?.id]);
 
@@ -431,6 +433,7 @@ export default function EmitirNota() {
       // Para CPF, chamamos endpoint diferente ou atualizamos venda localmente.
       // Como PATCH /endereco é o único hoje, só mandamos campos de endereço.
       if (numeroEdit.trim()) patches.numero = numeroEdit.trim();
+      if (ieEdit.trim()) patches.inscricao_estadual = ieEdit.trim();
       if (Object.keys(patches).length > 0) {
         try {
           const res = await api.patch(`/integracao/rascunhos/${rascunho.id}/endereco`, patches);
@@ -628,8 +631,10 @@ export default function EmitirNota() {
                   venda={venda}
                   cpfEdit={cpfEdit}
                   numeroEdit={numeroEdit}
+                  ieEdit={ieEdit}
                   onCpfChange={setCpfEdit}
                   onNumeroChange={setNumeroEdit}
+                  onIeChange={setIeEdit}
                   totalCampos={TOTAL_CAMPOS_NFE}
                   prontos={prontosNFe}
                   onEditarTudo={() => setEditarEnderecoOpen(true)}
@@ -2201,18 +2206,19 @@ function CardNota({
 
 // Ficha da cliente da NF-e — grid 2 colunas, campos faltantes como input amarelo.
 function FichaCliente({
-  venda, cpfEdit, numeroEdit, onCpfChange, onNumeroChange,
+  venda, cpfEdit, numeroEdit, ieEdit, onCpfChange, onNumeroChange, onIeChange,
   totalCampos, prontos, onEditarTudo,
 }: {
   venda: any;
-  cpfEdit: string; numeroEdit: string;
-  onCpfChange: (v: string) => void; onNumeroChange: (v: string) => void;
+  cpfEdit: string; numeroEdit: string; ieEdit: string;
+  onCpfChange: (v: string) => void; onNumeroChange: (v: string) => void; onIeChange: (v: string) => void;
   totalCampos: number; prontos: number;
   onEditarTudo: () => void;
 }) {
   const cliente = (venda?.cliente || {}) as any;
   const end = (cliente.endereco || {}) as any;
   const temCpfCnpj = !!(cliente.cpf || cliente.cnpj);
+  const temCnpj = !!(cliente.cnpj || (cliente.cpf && cliente.cpf.replace(/\D/g,'').length === 14));
   const pct = Math.max(0, Math.min(100, (prontos / totalCampos) * 100));
   return (
     <div className="mt-5 bg-bg border border-line rounded-DEFAULT p-5">
@@ -2252,11 +2258,20 @@ function FichaCliente({
           />
         )}
 
-        <CampoFicha
-          label="Inscrição estadual"
-          valor={cliente.inscricao_estadual || 'Não contribuinte'}
-          ok
-        />
+        {temCnpj ? (
+          cliente.inscricao_estadual ? (
+            <CampoFicha label="Inscrição estadual" valor={cliente.inscricao_estadual} ok />
+          ) : (
+            <CampoFichaInput
+              label="Inscrição estadual"
+              valor={ieEdit}
+              placeholder="IE ou ISENTO"
+              onChange={onIeChange}
+            />
+          )
+        ) : (
+          <CampoFicha label="Inscrição estadual" valor="Não aplicável" ok />
+        )}
 
         {end.cep
           ? <CampoFicha label="CEP" valor={end.cep} ok />
