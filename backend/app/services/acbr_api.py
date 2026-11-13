@@ -843,7 +843,17 @@ class ACBrAPIService:
         if cpf and len(cpf) == 11:
             dest = {"CPF": cpf, "xNome": cliente.get("nome", "CONSUMIDOR").upper(), "indIEDest": 9}
         elif cnpj_cli and len(cnpj_cli) == 14:
-            dest = {"CNPJ": cnpj_cli, "xNome": cliente.get("nome", "CONSUMIDOR").upper(), "indIEDest": 9}
+            ie_raw = (cliente.get("inscricao_estadual") or cliente.get("ie") or "").strip().upper()
+            ie_digits = "".join(filter(str.isdigit, ie_raw))
+            if ie_digits:
+                # Contribuinte ICMS com IE
+                dest = {"CNPJ": cnpj_cli, "IE": ie_digits, "xNome": cliente.get("nome", "CONSUMIDOR").upper(), "indIEDest": 1}
+            elif ie_raw in ("ISENTO", "ISENTO DE IE"):
+                # Contribuinte isento de IE
+                dest = {"CNPJ": cnpj_cli, "IE": "ISENTO", "xNome": cliente.get("nome", "CONSUMIDOR").upper(), "indIEDest": 2}
+            else:
+                # Não contribuinte
+                dest = {"CNPJ": cnpj_cli, "xNome": cliente.get("nome", "CONSUMIDOR").upper(), "indIEDest": 9}
         # sem doc → dest = None (aceito só em NFC-e como consumidor anônimo)
 
         # NF-e (mod 55) exige destinatário identificado E endereço completo.

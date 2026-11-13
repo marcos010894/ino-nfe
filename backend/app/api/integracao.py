@@ -890,6 +890,7 @@ class EnderecoRascunhoPatch(BaseModel):
     """Sobrescreve o bloco `cliente.endereco` do json_venda do rascunho.
     Campos ausentes / None não tocam no valor existente; strings vazias
     contam como "usuário limpou o campo" e sobrescrevem.
+    `inscricao_estadual` fica em `cliente` (não em `endereco`).
     """
     logradouro: Optional[str] = None
     numero: Optional[str] = None
@@ -899,6 +900,7 @@ class EnderecoRascunhoPatch(BaseModel):
     uf: Optional[str] = None
     cep: Optional[str] = None
     codigo_municipio: Optional[str] = None
+    inscricao_estadual: Optional[str] = None
 
 
 @router.patch("/rascunhos/{rascunho_id}/endereco", response_model=NotaResponse)
@@ -940,6 +942,9 @@ async def atualizar_endereco_rascunho(
     cliente = dict(venda.get("cliente") or {})
     endereco = dict(cliente.get("endereco") or {})
     campos_novos = body.model_dump(exclude_none=True)
+    # inscricao_estadual fica em cliente (não em endereco)
+    if "inscricao_estadual" in campos_novos:
+        cliente["inscricao_estadual"] = campos_novos.pop("inscricao_estadual")
     endereco.update(campos_novos)
     cliente["endereco"] = endereco
     venda["cliente"] = cliente

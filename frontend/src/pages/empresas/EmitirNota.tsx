@@ -912,6 +912,7 @@ export default function EmitirNota() {
           rascunhoId={rascunho.id}
           clienteNome={venda.cliente?.nome || ''}
           enderecoAtual={venda.cliente?.endereco || {}}
+          inscricaoEstadualAtual={venda.cliente?.inscricao_estadual || ''}
           onFechar={() => setEditarEnderecoOpen(false)}
           onSalvo={(rascunhoAtualizado) => {
             setRascunho(rascunhoAtualizado);
@@ -980,12 +981,14 @@ function EditarEnderecoModal({
   rascunhoId,
   clienteNome,
   enderecoAtual,
+  inscricaoEstadualAtual,
   onFechar,
   onSalvo,
 }: {
   rascunhoId: number;
   clienteNome: string;
   enderecoAtual: any;
+  inscricaoEstadualAtual?: string;
   onFechar: () => void;
   onSalvo: (rascunho: any) => void;
 }) {
@@ -996,6 +999,7 @@ function EditarEnderecoModal({
   const [bairro, setBairro] = useState<string>(enderecoAtual?.bairro || '');
   const [cidade, setCidade] = useState<string>(enderecoAtual?.cidade || '');
   const [uf, setUf] = useState<string>((enderecoAtual?.uf || '').toUpperCase());
+  const [inscricaoEstadual, setInscricaoEstadual] = useState<string>(inscricaoEstadualAtual || '');
   const [codigoMunicipio, setCodigoMunicipio] = useState<string>(enderecoAtual?.codigo_municipio || '');
   const [buscandoCep, setBuscandoCep] = useState<boolean>(false);
   const [salvando, setSalvando] = useState<boolean>(false);
@@ -1044,7 +1048,7 @@ function EditarEnderecoModal({
     }
     setSalvando(true);
     try {
-      const res = await api.patch(`/integracao/rascunhos/${rascunhoId}/endereco`, {
+      const body: Record<string, string> = {
         logradouro: logradouro.trim(),
         numero: numero.trim(),
         complemento: complemento.trim(),
@@ -1053,7 +1057,9 @@ function EditarEnderecoModal({
         uf: uf.trim().toUpperCase(),
         cep: cep.replace(/\D/g, ''),
         codigo_municipio: codigoMunicipio.trim(),
-      });
+      };
+      if (inscricaoEstadual.trim()) body.inscricao_estadual = inscricaoEstadual.trim();
+      const res = await api.patch(`/integracao/rascunhos/${rascunhoId}/endereco`, body);
       onSalvo(res.data);
     } catch (e: any) {
       setErro(e?.response?.data?.detail || 'Falha ao salvar o endereço.');
@@ -1187,6 +1193,23 @@ function EditarEnderecoModal({
                 maxLength={7}
                 className="w-full border border-line rounded-lg px-3 py-2 text-sm font-mono focus:border-i9 focus:outline-none"
               />
+            </div>
+          </div>
+
+          {/* Inscrição Estadual — obrigatório para CNPJ contribuinte (cStat 232) */}
+          <div>
+            <label className="block text-xs font-bold text-muted uppercase mb-1">
+              Inscrição Estadual
+            </label>
+            <input
+              type="text"
+              value={inscricaoEstadual}
+              onChange={(e) => setInscricaoEstadual(e.target.value)}
+              placeholder="Ex.: 123456789 ou ISENTO"
+              className="w-full border border-line rounded-lg px-3 py-2 text-sm focus:border-i9 focus:outline-none"
+            />
+            <div className="text-[11px] text-muted mt-1">
+              Deixe em branco se for não contribuinte. Para CNPJ contribuinte ICMS: informe o número da IE.
             </div>
           </div>
 
