@@ -12,6 +12,7 @@ import type { Discount, Method, Produto, Customer } from './types';
 import { centsToReais } from './money';
 
 import PdvTopbar from './components/PdvTopbar';
+import SalesPanel from './sales/SalesPanel';
 import ScanBox, { type ScanBoxHandle } from './components/ScanBox';
 import ItemsList from './components/ItemsList';
 import CustomerButton from './components/CustomerButton';
@@ -61,6 +62,7 @@ export default function Pdv() {
   const [lastChange, setLastChange] = useState(0);
   const [finishing, setFinishing] = useState(false);
   const [toast, setToast] = useState<{ msg: string; kind: ToastKind } | null>(null);
+  const [view, setView] = useState<'caixa' | 'vendas'>('caixa');
 
   const [mult, setMult] = useState(1);
   const scanRef = useRef<ScanBoxHandle>(null);
@@ -216,7 +218,12 @@ export default function Pdv() {
       className="h-[calc(100vh-2rem)] md:h-[calc(100vh-4rem)] flex flex-col -m-4 md:-m-8 overflow-hidden"
       style={{ background: 'var(--bg)' }}
     >
-      <PdvTopbar empresa={empresaAtual} operadorNome={me?.nome || '—'} />
+      <PdvTopbar
+        empresa={empresaAtual}
+        operadorNome={me?.nome || '—'}
+        onOpenVendas={empresaId ? () => setView((v) => v === 'vendas' ? 'caixa' : 'vendas') : undefined}
+        viewAtual={view}
+      />
 
       {empresas.length > 1 && (
         <div className="flex items-center gap-2 px-4 py-1.5 bg-card border-b border-line-soft shrink-0">
@@ -242,65 +249,77 @@ export default function Pdv() {
       )}
 
       {empresaId ? (
-        <>
-          <ScanBox
-            ref={scanRef}
+        view === 'vendas' ? (
+          <SalesPanel
             empresaId={empresaId}
-            mult={mult}
-            onMultChange={setMult}
-            onPick={onPickProduto}
-            onMiss={onMissBipagem}
+            onClose={() => setView('caixa')}
+            onEmitNote={(notaId) => {
+              setView('caixa');
+              navigate(`/emitir?rascunho=${notaId}&empresa_id=${empresaId}`);
+            }}
+            lastSale={lastRascunhoId}
           />
+        ) : (
+          <>
+            <ScanBox
+              ref={scanRef}
+              empresaId={empresaId}
+              mult={mult}
+              onMultChange={setMult}
+              onPick={onPickProduto}
+              onMiss={onMissBipagem}
+            />
 
-          <main className="flex-1 min-h-0 grid gap-3 p-3" style={{ gridTemplateColumns: 'minmax(0,1fr) 360px' }}>
-            {/* Coluna esquerda — lista de itens */}
-            <div className="flex flex-col min-w-0">
-              <ItemsList
-                launches={sale.sale.launches}
-                catalog={catalogMap}
-                flash={sale.flash}
-                onEditQty={sale.editQty}
-                onEditPrice={sale.editPrice}
-                onRemoveGroup={sale.removeGroup}
-                onUndoLast={sale.undo}
-                onCancelSale={cancelarVenda}
-              />
-            </div>
+            <main className="flex-1 min-h-0 grid gap-3 p-3" style={{ gridTemplateColumns: 'minmax(0,1fr) 360px' }}>
+              {/* Coluna esquerda — lista de itens */}
+              <div className="flex flex-col min-w-0">
+                <ItemsList
+                  launches={sale.sale.launches}
+                  catalog={catalogMap}
+                  flash={sale.flash}
+                  onEditQty={sale.editQty}
+                  onEditPrice={sale.editPrice}
+                  onRemoveGroup={sale.removeGroup}
+                  onUndoLast={sale.undo}
+                  onCancelSale={cancelarVenda}
+                />
+              </div>
 
-            {/* Coluna direita — cliente + totais + pagamento + finalizar */}
-            <div className="flex flex-col gap-3 min-w-0 min-h-0">
-              <CustomerButton
-                customer={sale.sale.customer}
-                onOpen={() => setShowCustomer(true)}
-                onClear={() => sale.setCustomer(null)}
-              />
-              <SummaryCard
-                subtotal={sale.subtotal}
-                discountCents={sale.discount}
-                total={sale.total}
-                discount={sale.sale.discount}
-                onOpenDiscount={() => setShowDiscount(true)}
-                onClearDiscount={() => sale.applyDiscount(null)}
-              />
-              <PaymentCard
-                total={sale.total}
-                paid={sale.paid}
-                change={sale.change}
-                payState={sale.payState}
-                payments={sale.sale.payments}
-                onAdd={sale.addPayment}
-                onEdit={sale.editPayment}
-                onRemove={sale.removePayment}
-              />
-              <FinishButton
-                payState={sale.payState}
-                itemsCount={sale.sale.launches.length}
-                loading={finishing}
-                onClick={finalizar}
-              />
-            </div>
-          </main>
-        </>
+              {/* Coluna direita — cliente + totais + pagamento + finalizar */}
+              <div className="flex flex-col gap-3 min-w-0 min-h-0">
+                <CustomerButton
+                  customer={sale.sale.customer}
+                  onOpen={() => setShowCustomer(true)}
+                  onClear={() => sale.setCustomer(null)}
+                />
+                <SummaryCard
+                  subtotal={sale.subtotal}
+                  discountCents={sale.discount}
+                  total={sale.total}
+                  discount={sale.sale.discount}
+                  onOpenDiscount={() => setShowDiscount(true)}
+                  onClearDiscount={() => sale.applyDiscount(null)}
+                />
+                <PaymentCard
+                  total={sale.total}
+                  paid={sale.paid}
+                  change={sale.change}
+                  payState={sale.payState}
+                  payments={sale.sale.payments}
+                  onAdd={sale.addPayment}
+                  onEdit={sale.editPayment}
+                  onRemove={sale.removePayment}
+                />
+                <FinishButton
+                  payState={sale.payState}
+                  itemsCount={sale.sale.launches.length}
+                  loading={finishing}
+                  onClick={finalizar}
+                />
+              </div>
+            </main>
+          </>
+        )
       ) : (
         <div className="flex-1 grid place-items-center text-muted font-semibold">
           {empresas.length === 0 ? 'Nenhuma empresa cadastrada.' : 'Carregando…'}
@@ -338,7 +357,7 @@ export default function Pdv() {
         <FinishedModal
           numero={lastNumero}
           change={lastChange}
-          onPick={emitirAgora}
+          onEmitir={() => emitirAgora('65')}
           onLater={emitirDepois}
         />
       )}
@@ -362,13 +381,15 @@ export default function Pdv() {
 }
 
 // Monta o bloco cliente conforme shape ReceberVendaCliente do backend.
-function buildClientePayload(c: Customer): { nome: string; cpf?: string; cnpj?: string } {
+function buildClientePayload(c: Customer) {
   if (!c) return { nome: 'Consumidor' };
   if (c.tipo === 'cadastrado') {
     const doc = (c.documento || '').replace(/\D/g, '');
-    if (doc.length === 11) return { nome: c.nome, cpf: doc };
-    if (doc.length === 14) return { nome: c.nome, cnpj: doc };
-    return { nome: c.nome };
+    const base: Record<string, unknown> = { nome: c.nome };
+    if (doc.length === 11) base.cpf = doc;
+    else if (doc.length === 14) base.cnpj = doc;
+    if (c.endereco) base.endereco = c.endereco;
+    return base;
   }
   // livre: tenta extrair CPF/CNPJ do texto se tiver
   const digits = c.nome.replace(/\D/g, '');

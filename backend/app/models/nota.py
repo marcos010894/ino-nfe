@@ -33,6 +33,9 @@ class Nota(SQLModel, table=True):
     nota_referenciada_id: Optional[int] = Field(default=None)
     natureza_operacao: Optional[str] = Field(default=None, max_length=120)
 
+    # PDV V1.1: quantas vezes o comprovante não-fiscal foi impresso (1ª via sem marca, 2ª+ com selo).
+    impressoes_comprovante: int = Field(default=0)
+
     criado_em: datetime = Field(default_factory=datetime.utcnow)
     atualizado_em: datetime = Field(default_factory=datetime.utcnow)
     # Cursor de piggyback do GET /integracao/notas?com_mudancas=true. Quando o

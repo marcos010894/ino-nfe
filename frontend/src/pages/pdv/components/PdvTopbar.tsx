@@ -1,5 +1,5 @@
-// Barra do topo do PDV: logo, nome do caixa + empresa, pill online.
-import { ShoppingCart, Wifi, WifiOff } from 'lucide-react';
+// Barra do topo do PDV: logo, nome do caixa + empresa, pill online, botão Vendas.
+import { ClipboardList, ShoppingCart, Wifi, WifiOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 type Empresa = { id: number; nome_fantasia?: string | null; razao_social?: string };
@@ -7,9 +7,13 @@ type Empresa = { id: number; nome_fantasia?: string | null; razao_social?: strin
 export default function PdvTopbar({
   empresa,
   operadorNome,
+  onOpenVendas,
+  viewAtual,
 }: {
   empresa: Empresa | null;
   operadorNome: string;
+  onOpenVendas?: () => void;
+  viewAtual?: 'caixa' | 'vendas';
 }) {
   const [online, setOnline] = useState<boolean>(navigator.onLine);
   useEffect(() => {
@@ -41,6 +45,20 @@ export default function PdvTopbar({
         <small className="text-xs opacity-70 truncate">Operador: {operadorNome}</small>
       </div>
       <div className="ml-auto flex items-center gap-2">
+        {onOpenVendas && (
+          <button
+            type="button"
+            onClick={onOpenVendas}
+            className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-sm font-semibold transition-colors ${
+              viewAtual === 'vendas'
+                ? 'bg-white/20 text-white'
+                : 'bg-transparent text-white/80 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            <ClipboardList size={15} />
+            Vendas
+          </button>
+        )}
         <span
           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${
             online ? 'bg-ok-tint text-ok' : 'bg-warn-tint text-warn'
