@@ -9,6 +9,14 @@ type ClienteRow = {
   nome: string;
   documento: string | null;
   tipo_pessoa: 'pf' | 'pj';
+  logradouro?: string | null;
+  numero?: string | null;
+  complemento?: string | null;
+  bairro?: string | null;
+  cidade?: string | null;
+  uf?: string | null;
+  cep?: string | null;
+  codigo_municipio?: string | null;
 };
 
 export default function CustomerModal({
@@ -92,7 +100,7 @@ export default function CustomerModal({
               } else if (e.key === 'Enter' && results.length > 0) {
                 e.preventDefault();
                 const first = results[0];
-                onSelect({ tipo: 'cadastrado', id: first.id, nome: first.nome, documento: first.documento });
+                onSelect({ tipo: 'cadastrado', id: first.id, nome: first.nome, documento: first.documento, endereco: { logradouro: first.logradouro, numero: first.numero, complemento: first.complemento, bairro: first.bairro, cidade: first.cidade, uf: first.uf, cep: first.cep, codigo_municipio: first.codigo_municipio } });
               }
             }}
             placeholder="Nome ou CPF/CNPJ"
@@ -114,7 +122,7 @@ export default function CustomerModal({
                 key={c.id}
                 type="button"
                 onClick={() =>
-                  onSelect({ tipo: 'cadastrado', id: c.id, nome: c.nome, documento: c.documento })
+                  onSelect({ tipo: 'cadastrado', id: c.id, nome: c.nome, documento: c.documento, endereco: { logradouro: c.logradouro, numero: c.numero, complemento: c.complemento, bairro: c.bairro, cidade: c.cidade, uf: c.uf, cep: c.cep, codigo_municipio: c.codigo_municipio } })
                 }
                 className="w-full text-left px-3 py-2 rounded-lg hover:bg-i9-tint flex items-center gap-3"
               >

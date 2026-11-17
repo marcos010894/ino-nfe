@@ -36,8 +36,19 @@ export type Payment = {
   inst: number;         // parcelas (1-6, só vale pra crédito)
 };
 
+export type CustomerEndereco = {
+  logradouro?: string | null;
+  numero?: string | null;
+  complemento?: string | null;
+  bairro?: string | null;
+  cidade?: string | null;
+  uf?: string | null;
+  cep?: string | null;
+  codigo_municipio?: string | null;
+};
+
 export type Customer =
-  | { tipo: 'cadastrado'; id: number; nome: string; documento?: string | null }
+  | { tipo: 'cadastrado'; id: number; nome: string; documento?: string | null; endereco?: CustomerEndereco | null }
   | { tipo: 'livre'; nome: string }
   | null;
 
