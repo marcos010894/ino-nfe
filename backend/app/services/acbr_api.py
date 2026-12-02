@@ -211,13 +211,18 @@ class ACBrAPIService:
         return False, {"status_code": response.status_code, **body}
 
     async def configurar_nfce_empresa(self, empresa: Empresa) -> Tuple[bool, Dict[str, Any]]:
-        """Envia a configuração de NFC-e (CSC) da empresa pro ACBr.
+        """Envia a configuração de NFC-e (CSC + CRT) da empresa pro ACBr.
 
         Método: PUT /empresas/{cnpj}/nfce
-        Payload: {"ambiente": "<producao|homologacao>", "sefaz": {"id_csc": <int>, "csc": "<token>"}}
+        Payload: {"ambiente": "<producao|homologacao>", "CRT": <int>,
+                  "sefaz": {"id_csc": <int>, "csc": "<token>"}}
 
         Sem este PUT o ACBr rejeita a 1ª emissão com `ConfigNfceNotFound`
         mesmo que csc_id e csc_token estejam salvos no MySQL do InnoFiscal.
+
+        Fix 2026-11-30: CRT é mandado igual ao configurar_nfe_empresa. Sem CRT
+        explícito o ACBr grava 3 (Regime Normal) default — MEI (CRT=4) emitia
+        NFC-e com CRT=3 → cStat 180 "Regime divergente da Receita".
         """
         if not empresa.csc_id or not empresa.csc_token:
             return False, {"erro": "empresa sem csc_id/csc_token cadastrados"}
@@ -239,6 +244,18 @@ class ACBrAPIService:
         except (TypeError, ValueError):
             return False, {"erro": f"csc_id inválido (esperado int): {empresa.csc_id!r}"}
 
+        # Mapeamento regime → CRT: 1=SN, 2=SN Excesso Sublimite, 3=Regime Normal, 4=MEI.
+        # Case-insensitive; mesmo mapping de configurar_nfe_empresa.
+        regime_up = (empresa.regime_tributario or "").strip().upper()
+        if "MEI" in regime_up:
+            crt = 4
+        elif "EXCESSO" in regime_up or "SUBLIMITE" in regime_up:
+            crt = 2
+        elif "NORMAL" in regime_up or "LUCRO" in regime_up:
+            crt = 3
+        else:
+            crt = 1
+
         cnpj_limpo = cnpj_normalize(empresa.cnpj)
         url = f"{self.base_url}/empresas/{cnpj_limpo}/nfce"
         headers = {
@@ -247,6 +264,7 @@ class ACBrAPIService:
         }
         payload = {
             "ambiente": "producao" if self.env == "producao" else "homologacao",
+            "CRT": crt,
             "sefaz": {"id_csc": id_csc_int, "csc": csc_plain},
         }
 
@@ -258,7 +276,10 @@ class ACBrAPIService:
             return False, {"erro": str(e)}
 
         if response.status_code in (200, 201):
-            return True, response.json() if response.content else {"status": "ok"}
+            body_ok = response.json() if response.content else {"status": "ok"}
+            # Garante que o retorno carrega CRT mesmo se ACBr omitir (pra auditoria).
+            body_ok.setdefault("CRT", crt)
+            return True, body_ok
 
         logger.warning(f"PUT /nfce ACBr falhou ({response.status_code}): {response.text}")
         try:
@@ -809,7 +830,12 @@ class ACBrAPIService:
 
         crt = 1
         if hasattr(empresa, "regime_tributario") and empresa.regime_tributario:
-            if "Normal" in empresa.regime_tributario:
+            _reg = empresa.regime_tributario.strip().upper()
+            if "MEI" in _reg:
+                crt = 4
+            elif "EXCESSO" in _reg or "SUBLIMITE" in _reg:
+                crt = 2
+            elif "NORMAL" in _reg or "LUCRO" in _reg:
                 crt = 3
 
         # Código IBGE do município do emitente. DEVE ser da mesma UF, senão a SEFAZ
@@ -1293,7 +1319,12 @@ class ACBrAPIService:
 
         crt = 1
         if hasattr(empresa, "regime_tributario") and empresa.regime_tributario:
-            if "Normal" in empresa.regime_tributario:
+            _reg = empresa.regime_tributario.strip().upper()
+            if "MEI" in _reg:
+                crt = 4
+            elif "EXCESSO" in _reg or "SUBLIMITE" in _reg:
+                crt = 2
+            elif "NORMAL" in _reg or "LUCRO" in _reg:
                 crt = 3
 
         cod_mun_uf = getattr(empresa, "codigo_municipio", None)
