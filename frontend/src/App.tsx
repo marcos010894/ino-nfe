@@ -21,6 +21,7 @@ import DashboardAdmin from './pages/admin/DashboardAdmin';
 import CadastroProduto from './pages/produtos/CadastroProduto';
 import ProdutosList from './pages/produtos/ProdutosList';
 import Pdv from './pages/pdv/Pdv';
+import Perfil from './pages/Perfil';
 import { isAuthenticated } from './lib/auth';
 
 function PublicRoute({ children }: { children: React.ReactNode }) {
@@ -62,6 +63,7 @@ export default function App() {
           <Route path="produtos" element={<ProdutosList />} />
           <Route path="produtos/novo" element={<CadastroProduto />} />
           <Route path="pdv" element={<Pdv />} />
+          <Route path="perfil" element={<Perfil />} />
         </Route>
         
         <Route path="*" element={<Navigate to="/" replace />} />

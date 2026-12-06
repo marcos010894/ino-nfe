@@ -14,6 +14,10 @@ class Usuario(SQLModel, table=True):
     ativo: bool = Field(default=True)
     is_admin: bool = Field(default=False)
     token_integracao: Optional[str] = Field(default=None, unique=True, index=True)
+    # Token SSO do InnoSystem (Etiquetas). Nullable — cliente cola na tela de
+    # perfil. Não tem unique: é token gerado em OUTRO sistema, podemos ter
+    # dois usuários apontando pra mesma conta do InnoSystem sem problema.
+    innosystem_sso_token: Optional[str] = Field(default=None)
     # Senha original cifrada reversível (Fernet / CERT_ENCRYPTION_KEY).
     # Co-existe com `senha_hash` (bcrypt, autenticação). Admin precisa
     # mostrar a senha pro próprio dono: hash não dá; Fernet dá.

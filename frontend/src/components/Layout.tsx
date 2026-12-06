@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Outlet, Navigate, useNavigate, Link, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Building2, FileText, Files, LogOut, Undo2, ShieldCheck, Gauge, ChevronLeft, ChevronRight, Users, Package, ShoppingCart } from 'lucide-react';
+import { LayoutDashboard, Building2, FileText, Files, LogOut, Undo2, ShieldCheck, Gauge, ChevronLeft, ChevronRight, Users, Package, ShoppingCart, Tag, UserCog } from 'lucide-react';
 import { isAuthenticated, removeToken } from '../lib/auth';
 import api from '../lib/api';
 
-type MeUser = { nome: string; email: string; is_admin?: boolean };
+type MeUser = { nome: string; email: string; is_admin?: boolean; tem_innosystem_sso_token?: boolean };
 type EmpresaModulos = {
   modulo_clientes?: boolean;
   modulo_produtos?: boolean;
@@ -29,6 +29,9 @@ export default function Layout() {
     produtos: false,
     pdv: false,
   });
+  // Estado do botão Etiquetas — pedir o link SSO pode demorar (chamada
+  // server-to-server externa). Enquanto roda, desabilita o item.
+  const [abrindoEtiquetas, setAbrindoEtiquetas] = useState(false);
 
   useEffect(() => {
     if (!isAuthenticated()) {
@@ -90,7 +93,43 @@ export default function Layout() {
   const verModulo = (key: 'clientes' | 'produtos' | 'pdv') =>
     !!user.is_admin || modulos[key];
 
-  const allNavItems = [
+  /**
+   * Abre o módulo Etiquetas (InnoSystem) em nova aba. Pede ao backend um link
+   * SSO single-use, que expira em ~60s. O token nunca passa pelo browser.
+   */
+  const abrirEtiquetas = async () => {
+    if (abrindoEtiquetas) return;
+    setAbrindoEtiquetas(true);
+    // Abre a aba ANTES do await — senão navegadores bloqueiam como popup.
+    const janela = window.open('', '_blank');
+    try {
+      const r = await api.post<{ url: string }>('/innosystem/sso-link');
+      if (janela) {
+        janela.location.href = r.data.url;
+      } else {
+        // Popup bloqueado — redireciona na mesma aba como fallback.
+        window.location.href = r.data.url;
+      }
+    } catch (e: any) {
+      janela?.close();
+      const detail = e?.response?.data?.detail || 'Não foi possível abrir o módulo Etiquetas.';
+      alert(detail);
+    } finally {
+      setAbrindoEtiquetas(false);
+    }
+  };
+
+  type NavItem = {
+    name: string;
+    icon: React.ReactNode;
+    adminOnly: boolean;
+    show: boolean;
+    path?: string;
+    onClick?: () => void;
+    disabled?: boolean;
+  };
+
+  const allNavItems: NavItem[] = [
     { name: 'Dashboard', path: '/', icon: <LayoutDashboard size={18} />, adminOnly: false, show: true },
     { name: 'Empresas', path: '/empresas', icon: <Building2 size={18} />, adminOnly: false, show: true },
     { name: 'Clientes', path: '/clientes', icon: <Users size={18} />, adminOnly: false, show: verModulo('clientes') },
@@ -100,6 +139,16 @@ export default function Layout() {
     { name: 'Emitir Devolução', path: '/emitir/devolucao', icon: <Undo2 size={18} />, adminOnly: false, show: true },
     { name: 'Documentos', path: '/documentos', icon: <Files size={18} />, adminOnly: false, show: true },
     { name: 'Notas Recebidas', path: '/documentos/rascunhos', icon: <FileText size={18} />, adminOnly: false, show: true },
+    // Etiquetas: só aparece se o usuário salvou o token SSO no perfil.
+    {
+      name: abrindoEtiquetas ? 'Abrindo…' : 'Etiquetas',
+      icon: <Tag size={18} />,
+      adminOnly: false,
+      show: !!user.tem_innosystem_sso_token,
+      onClick: abrirEtiquetas,
+      disabled: abrindoEtiquetas,
+    },
+    { name: 'Meu perfil', path: '/perfil', icon: <UserCog size={18} />, adminOnly: false, show: true },
     { name: 'Admin · Dashboard', path: '/admin/dashboard', icon: <Gauge size={18} />, adminOnly: true, show: true },
     { name: 'Admin · Empresas', path: '/admin/empresas', icon: <ShieldCheck size={18} />, adminOnly: true, show: true },
   ];
@@ -129,18 +178,34 @@ export default function Layout() {
 
         <nav className={`flex-1 ${collapsed ? 'p-2' : 'p-4'} flex flex-col gap-1`}>
           {navItems.map(item => {
-            const isActive = location.pathname === item.path;
+            const isActive = !!item.path && location.pathname === item.path;
+            const baseClass = `flex items-center gap-3 ${collapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5'} rounded-lg text-sm font-semibold transition-colors ${isActive ? 'bg-i9-tint text-i9-dark' : 'text-muted hover:bg-line-soft hover:text-ink'} ${item.disabled ? 'opacity-50 cursor-wait' : ''}`;
+            if (item.path) {
+              return (
+                <Link
+                  key={item.path}
+                  to={item.path}
+                  title={collapsed ? item.name : undefined}
+                  className={baseClass}
+                >
+                  {item.icon}
+                  {!collapsed && item.name}
+                </Link>
+              );
+            }
             return (
-              <Link
-                key={item.path}
-                to={item.path}
+              <button
+                key={item.name}
+                type="button"
+                onClick={item.onClick}
+                disabled={item.disabled}
                 title={collapsed ? item.name : undefined}
-                className={`flex items-center gap-3 ${collapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5'} rounded-lg text-sm font-semibold transition-colors ${isActive ? 'bg-i9-tint text-i9-dark' : 'text-muted hover:bg-line-soft hover:text-ink'}`}
+                className={baseClass + ' text-left'}
               >
                 {item.icon}
                 {!collapsed && item.name}
-              </Link>
-            )
+              </button>
+            );
           })}
         </nav>
 

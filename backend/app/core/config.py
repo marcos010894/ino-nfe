@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     resptec_email: str = "contato@innofiscal.com.br"
     resptec_fone: str = "35910256120"
 
+    # InnoSystem (Etiquetas) — módulo acessado via SSO pelo botão do menu.
+    # Backend-to-backend chama {api}/api/sso/ticket, frontend abre {web}/sso?ticket=...
+    innosystem_api_base_url: str = "https://innobyte.fly.dev"
+    innosystem_web_base_url: str = "https://innobyte-frontend.fly.dev"
+    innosystem_sso_timeout_seconds: float = 8.0
+
     class Config:
         env_file = ".env"
 

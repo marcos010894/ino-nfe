@@ -4,7 +4,14 @@ from sqlmodel import Session, select
 from jose import jwt, JWTError
 from app.models.database import get_session
 from app.models.usuario import Usuario
-from app.schemas.usuario import UsuarioCreate, UsuarioLogin, UsuarioResponse, Token
+from app.schemas.usuario import (
+    UsuarioCreate,
+    UsuarioLogin,
+    UsuarioResponse,
+    Token,
+    InnosystemTokenRequest,
+    InnosystemTokenResponse,
+)
 from app.core.security import get_password_hash, verify_password, create_access_token
 from app.core.config import settings
 
@@ -76,4 +83,46 @@ def get_me(current_user: Usuario = Depends(get_current_user), session: Session =
         session.add(current_user)
         session.commit()
         session.refresh(current_user)
-    return current_user
+    # Adiciona o flag de token SSO InnoSystem sem expor o valor.
+    data = current_user.model_dump()
+    data["tem_innosystem_sso_token"] = bool(current_user.innosystem_sso_token)
+    return UsuarioResponse(**data)
+
+
+@router.get("/me/innosystem-token", response_model=InnosystemTokenResponse)
+def get_innosystem_token(current_user: Usuario = Depends(get_current_user)):
+    """Retorna o token SSO do InnoSystem do próprio usuário (pra mostrar na UI)."""
+    return InnosystemTokenResponse(innosystem_sso_token=current_user.innosystem_sso_token)
+
+
+@router.patch("/me/innosystem-token", response_model=InnosystemTokenResponse)
+def set_innosystem_token(
+    payload: InnosystemTokenRequest,
+    current_user: Usuario = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    """
+    Salva/limpa o token SSO do InnoSystem no perfil do usuário.
+    - string vazia ou None → limpa (desativa o atalho de Etiquetas).
+    - Formato tolerante: 20..128 chars, URL-safe.
+    """
+    token = (payload.innosystem_sso_token or "").strip() or None
+
+    if token is not None:
+        if not (20 <= len(token) <= 128):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Token SSO inválido (comprimento esperado entre 20 e 128 caracteres).",
+            )
+        # Sanidade: evita colar algo com espaço ou quebra de linha
+        if any(c.isspace() for c in token):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Token SSO não pode conter espaços.",
+            )
+
+    current_user.innosystem_sso_token = token
+    session.add(current_user)
+    session.commit()
+    session.refresh(current_user)
+    return InnosystemTokenResponse(innosystem_sso_token=current_user.innosystem_sso_token)

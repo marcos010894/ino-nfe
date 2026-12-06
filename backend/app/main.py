@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.models.database import init_db
-from app.api import auth, empresas, regras_fiscais, notas, integracao, admin, dashboard, contador, clientes, pdv, pdv_caixa
+from app.api import auth, empresas, regras_fiscais, notas, integracao, admin, dashboard, contador, clientes, pdv, pdv_caixa, innosystem
 from app.api.produtos import router as produtos_router, ncm_router
 # Import garante que SQLModel enxergue a tabela no create_all() em fresh DB.
 from app.models import envio_contador_log  # noqa: F401
@@ -52,6 +52,7 @@ app.include_router(produtos_router)
 app.include_router(ncm_router)
 app.include_router(pdv.router)
 app.include_router(pdv_caixa.router)
+app.include_router(innosystem.router)
 
 # Servir o frontend (React dist)
 import os
