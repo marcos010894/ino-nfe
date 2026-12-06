@@ -1,0 +1,85 @@
+{
+  "conta": [
+    {
+      "nome": "caixa vazio: só o troco inicial",
+      "inicial": 15000,
+      "vendas": [],
+      "movimentos": [],
+      "esperado": 15000
+    },
+    {
+      "nome": "uma venda em dinheiro sem troco",
+      "inicial": 15000,
+      "vendas": [{"dinheiro": 5000, "troco": 0}],
+      "movimentos": [],
+      "esperado": 20000
+    },
+    {
+      "nome": "venda com troco: só o líquido entra na gaveta",
+      "inicial": 15000,
+      "vendas": [{"dinheiro": 10000, "troco": 2000}],
+      "movimentos": [],
+      "esperado": 23000
+    },
+    {
+      "nome": "colocar troco aumenta o esperado",
+      "inicial": 15000,
+      "vendas": [],
+      "movimentos": [{"sinal": 1, "valor": 5000}],
+      "esperado": 20000
+    },
+    {
+      "nome": "retirar diminui o esperado",
+      "inicial": 15000,
+      "vendas": [],
+      "movimentos": [{"sinal": -1, "valor": 3000}],
+      "esperado": 12000
+    },
+    {
+      "nome": "venda cancelada sai da conta",
+      "inicial": 15000,
+      "vendas": [{"dinheiro": 5000, "troco": 0, "cancelada": true}],
+      "movimentos": [],
+      "esperado": 15000
+    },
+    {
+      "nome": "mix: inicial + vendas + colocar + retirar",
+      "inicial": 15000,
+      "vendas": [
+        {"dinheiro": 10000, "troco": 200},
+        {"dinheiro": 5000, "troco": 0}
+      ],
+      "movimentos": [
+        {"sinal": 1, "valor": 2000},
+        {"sinal": -1, "valor": 1500}
+      ],
+      "esperado": 30300
+    }
+  ],
+  "diferenca_grande": [
+    {"dif": 0, "esperado": 50000, "grande": false},
+    {"dif": 1500, "esperado": 50000, "grande": false},
+    {"dif": 2000, "esperado": 50000, "grande": false},
+    {"dif": 2001, "esperado": 50000, "grande": false},
+    {"dif": 2501, "esperado": 50000, "grande": true},
+    {"dif": -2501, "esperado": 50000, "grande": true},
+    {"dif": 1999, "esperado": 1000, "grande": false},
+    {"dif": 2001, "esperado": 100, "grande": true}
+  ],
+  "dinheiro_digitado": [
+    ["150", 15000],
+    ["150,00", 15000],
+    ["150,5", 15050],
+    ["150.50", 15050],
+    ["1.500,00", 150000],
+    ["1500,00", 150000],
+    ["R$ 20", 2000],
+    ["R$150,00", 15000],
+    ["0", 0],
+    ["", null],
+    ["-10", null],
+    ["abc", null],
+    ["1.500", 1500],
+    ["1,2,3", null]
+  ]
+}

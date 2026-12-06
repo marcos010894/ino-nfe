@@ -13,6 +13,10 @@ import { centsToReais } from './money';
 
 import PdvTopbar from './components/PdvTopbar';
 import SalesPanel from './sales/SalesPanel';
+import { useCaixaNoPdv } from './caixa/useCaixaNoPdv';
+import { CaixasAnteriores } from './caixa/CaixasAnteriores';
+import { ConfigCaixaDialog } from './caixa/ConfigCaixaDialog';
+import './caixa/caixa.css';
 import ScanBox, { type ScanBoxHandle } from './components/ScanBox';
 import ItemsList from './components/ItemsList';
 import CustomerButton from './components/CustomerButton';
@@ -52,6 +56,7 @@ export default function Pdv() {
   const [me, setMe] = useState<MeUser | null>(null);
 
   const sale = useSale();
+  const caixa = useCaixaNoPdv(empresaId);
 
   const [showCustomer, setShowCustomer] = useState(false);
   const [showDiscount, setShowDiscount] = useState(false);
@@ -63,6 +68,8 @@ export default function Pdv() {
   const [finishing, setFinishing] = useState(false);
   const [toast, setToast] = useState<{ msg: string; kind: ToastKind } | null>(null);
   const [view, setView] = useState<'caixa' | 'vendas'>('caixa');
+  const [vendasAba, setVendasAba] = useState<'vendas' | 'caixas'>('vendas');
+  const [showCfgCaixa, setShowCfgCaixa] = useState(false);
 
   const [mult, setMult] = useState(1);
   const scanRef = useRef<ScanBoxHandle>(null);
@@ -152,6 +159,15 @@ export default function Pdv() {
       return;
     }
 
+    // V1.2 Caixa: se a chave está ligada e tem dinheiro na venda, exige caixa aberto.
+    const temDinheiro = sale.sale.payments.some(
+      (p) => p.method === 'dinheiro' && p.amount > 0,
+    );
+    if (!caixa.podeFinalizar(temDinheiro, () => finalizar())) {
+      // podeFinalizar guarda o callback e abre a janela de Abrir caixa.
+      return;
+    }
+
     const cliente = buildClientePayload(sale.sale.customer);
     const itens = sale.sale.launches.map((l) => {
       const prod = catalog[l.code];
@@ -176,12 +192,22 @@ export default function Pdv() {
 
     setFinishing(true);
     try {
-      const res = await api.post(`/empresas/${empresaId}/pdv/vendas`, payload);
+      // V1.2 Caixa: X-Terminal pro backend amarrar a nota ao caixa aberto deste
+      // terminal (pdv.py chama pdv_caixa_service.vincular). Terminal UUID vive no
+      // localStorage, setado por useCaixa.ts quando a feature caixa está ligada.
+      const terminalUuid = typeof window !== 'undefined'
+        ? window.localStorage.getItem('pdv_caixa_terminal_uuid')
+        : null;
+      const headers = terminalUuid ? { 'X-Terminal': terminalUuid } : undefined;
+      const res = await api.post(`/empresas/${empresaId}/pdv/vendas`, payload, { headers });
       const nota = res.data as { id: number; numero_venda?: string | null };
       setLastRascunhoId(nota.id);
       setLastNumero(nota.numero_venda || nota.id);
       setLastChange(sale.change);
       setShowFinished(true);
+      // V1.2 Caixa: atualiza totais/movimentos do caixa aberto sem o dono precisar
+      // reabrir o modal nem dar F5. No-op se caixa_ativo=false.
+      void caixa.recarregar().catch(() => {});
     } catch (e: any) {
       const detail = e?.response?.data?.detail;
       const msg =
@@ -223,6 +249,7 @@ export default function Pdv() {
         operadorNome={me?.nome || '—'}
         onOpenVendas={empresaId ? () => setView((v) => v === 'vendas' ? 'caixa' : 'vendas') : undefined}
         viewAtual={view}
+        extraRight={caixa.chaveLigada ? <caixa.Botao /> : undefined}
       />
 
       {empresas.length > 1 && (
@@ -250,17 +277,60 @@ export default function Pdv() {
 
       {empresaId ? (
         view === 'vendas' ? (
-          <SalesPanel
-            empresaId={empresaId}
-            onClose={() => setView('caixa')}
-            onEmitNote={(notaId) => {
-              setView('caixa');
-              navigate(`/emitir?rascunho=${notaId}&empresa_id=${empresaId}`);
-            }}
-            lastSale={lastRascunhoId}
-          />
+          <>
+            <div className="cx-aba-wrap" role="tablist" aria-label="Vendas ou Caixas">
+              {caixa.chaveLigada && (
+                <>
+                  <button
+                    role="tab"
+                    aria-selected={vendasAba === 'vendas'}
+                    className={`cx-aba ${vendasAba === 'vendas' ? 'cx-aba-ativa' : ''}`}
+                    onClick={() => setVendasAba('vendas')}
+                  >
+                    Vendas
+                  </button>
+                  <button
+                    role="tab"
+                    aria-selected={vendasAba === 'caixas'}
+                    className={`cx-aba ${vendasAba === 'caixas' ? 'cx-aba-ativa' : ''}`}
+                    onClick={() => setVendasAba('caixas')}
+                  >
+                    Caixas
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="cx-aba"
+                style={{ marginLeft: 'auto' }}
+                onClick={() => setShowCfgCaixa(true)}
+              >
+                ⚙ Configurações do caixa
+              </button>
+            </div>
+            {(!caixa.chaveLigada || vendasAba === 'vendas') ? (
+              <SalesPanel
+                empresaId={empresaId}
+                onClose={() => setView('caixa')}
+                onEmitNote={(notaId) => {
+                  setView('caixa');
+                  navigate(`/emitir?rascunho=${notaId}&empresa_id=${empresaId}`);
+                }}
+                lastSale={lastRascunhoId}
+              />
+            ) : (
+              <div className="flex-1 min-h-0 overflow-auto p-3">
+                <CaixasAnteriores
+                  empresaId={empresaId}
+                  de={isoDaysAgo(92)}
+                  ate={isoDaysAgo(0)}
+                />
+              </div>
+            )}
+          </>
         ) : (
           <>
+            <caixa.Faixa temItens={sale.sale.launches.length > 0} />
             <ScanBox
               ref={scanRef}
               empresaId={empresaId}
@@ -376,8 +446,25 @@ export default function Pdv() {
       {toast && (
         <Toast message={toast.msg} kind={toast.kind} onDone={() => setToast(null)} />
       )}
+
+      <caixa.Janela />
+
+      {showCfgCaixa && empresaId && (
+        <ConfigCaixaDialog
+          empresaId={empresaId}
+          onFechado={() => setShowCfgCaixa(false)}
+          onMudou={() => void caixa.recarregar().catch(() => {})}
+        />
+      )}
     </div>
   );
+}
+
+/** YYYY-MM-DD de N dias atrás (UTC fica bom, tolerância de 1 dia não importa aqui). */
+function isoDaysAgo(n: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return d.toISOString().slice(0, 10);
 }
 
 // Monta o bloco cliente conforme shape ReceberVendaCliente do backend.

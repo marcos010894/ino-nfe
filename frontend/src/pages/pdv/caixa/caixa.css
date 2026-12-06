@@ -1,0 +1,905 @@
+/* V1.2 · Caixa — CSS copiado literalmente do spec
+   `novas_demandas/PDV InnoFiscal (Copy).html` (linhas 20-320 e 498-603).
+   Classes base do spec: .btn, .modal, .m-head/.m-body/.m-foot, .field, .input,
+   .note, .chip, .quick, .kv, .seg, .banner, .link, .pill, .receipt, .list.
+   Classes específicas V1.2: .cx-dot, .cx-meta, .cx-box, .cx-movs, .cx-res,
+   .cx-conta, .cx-notes, .cx-switch, .cx-steps, .cx-actions, .cx-take,
+   .cx-print, .cx-exp, .cx-err, .cx-lab, .cx-p, .cx-muted, .cx-rchip. */
+
+/* ---------- tokens de cor do spec ---------- */
+/* Fixado em :root pra que os overlays renderizados em document.body também
+   resolvam as vars. O design é sempre light-mode no PDV (ERP varejo joias
+   em balcão) — dark mode desabilitado intencionalmente. */
+:root {
+  --cx-bg: #EEF3FA;
+  --cx-surface: #FFFFFF;
+  --cx-surface-2: #F6F9FE;
+  --cx-line: #DCE5F2;
+  --cx-line-soft: #EAF0F8;
+  --cx-ink: #0F1E33;
+  --cx-muted: #4A5B73;
+  --cx-accent: #1450C2;
+  --cx-accent-ink: #FFFFFF;
+  --cx-accent-soft: #E6EEFD;
+  --cx-accent-line: #BFD2F5;
+  --cx-ok: #17733F;
+  --cx-ok-soft: #E1F3E8;
+  --cx-warn: #8A5A00;
+  --cx-warn-soft: #FFF2D6;
+  --cx-bad: #B42318;
+  --cx-bad-soft: #FDE7E5;
+  --cx-paper: #FFFFFF;
+  --cx-paper-ink: #111827;
+  --cx-paper-line: #C3CCD8;
+  --cx-shadow: 0 1px 2px rgba(15, 30, 51, .06);
+  --cx-font: 'Figtree', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --cx-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
+}
+
+/* ---------- Botão do caixa na topbar ---------- */
+.cx-topbar-btn {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, .25);
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  cursor: pointer;
+  font-family: var(--cx-font);
+}
+.cx-topbar-btn:hover { background: rgba(255, 255, 255, .08); }
+.cx-topbar-btn.attn { border-color: #7FB2FF; border-width: 2px; }
+.cx-topbar-btn .cx-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+}
+.cx-dot.on { background: #7FB2FF; box-shadow: 0 0 0 3px rgba(127, 178, 255, .25); }
+.cx-dot.off { background: transparent; border: 2px solid currentColor; opacity: .7; }
+
+/* ---------- Faixa "caixa fechado" ---------- */
+.cx-banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  font-weight: 600;
+  font-size: 14px;
+  background: var(--cx-accent-soft);
+  color: var(--cx-ink);
+  border-bottom: 1px solid var(--cx-accent-line);
+}
+.cx-ban-act { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* ---------- Overlay + modal ---------- */
+.cx-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(9, 18, 34, .5);
+  display: grid;
+  place-items: center;
+  z-index: 50;
+  padding: 16px;
+}
+.cx-modal {
+  background: var(--cx-surface);
+  border-radius: 18px;
+  width: min(560px, 100%);
+  max-height: 92vh;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .3);
+  color: var(--cx-ink);
+  font-family: var(--cx-font);
+  display: flex;
+  flex-direction: column;
+}
+.cx-m-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 18px 20px 6px;
+}
+.cx-m-head h2 { margin: 0; font-size: 20px; font-weight: 800; }
+.cx-m-head .cx-steps {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--cx-muted);
+  margin-top: 2px;
+}
+.cx-m-body {
+  padding: 10px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.cx-m-foot {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  padding: 12px 20px;
+  border-top: 1px solid var(--cx-line-soft);
+  background: var(--cx-surface);
+}
+.cx-m-foot .grow { margin-right: auto; }
+
+/* ---------- Close (X) do m-head ---------- */
+.cx-del {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--cx-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.cx-del:hover { background: var(--cx-bad-soft); color: var(--cx-bad); }
+
+/* ---------- Botões do design system (reusados no caixa) ---------- */
+.cx-btn {
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--cx-line);
+  background: var(--cx-surface);
+  font-weight: 600;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  color: var(--cx-ink);
+  cursor: pointer;
+  font-family: var(--cx-font);
+}
+.cx-btn:hover { background: var(--cx-surface-2); }
+.cx-btn:disabled { cursor: not-allowed; opacity: 0.5; }
+.cx-btn.primary {
+  background: var(--cx-accent);
+  border-color: var(--cx-accent);
+  color: var(--cx-accent-ink);
+}
+.cx-btn.primary:hover { background: #0E3FA0; }
+.cx-btn.big { height: 52px; padding: 0 20px; font-size: 16px; }
+.cx-btn.danger {
+  background: var(--cx-bad);
+  border-color: var(--cx-bad);
+  color: #fff;
+}
+.cx-link {
+  border: 0;
+  background: none;
+  color: var(--cx-accent);
+  font-weight: 600;
+  font-size: 14px;
+  padding: 8px 6px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-family: var(--cx-font);
+}
+.cx-link:hover { background: var(--cx-surface-2); }
+
+/* ---------- Form fields ---------- */
+.cx-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.cx-field label, .cx-lab {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--cx-muted);
+}
+.cx-input {
+  height: 48px;
+  border-radius: 10px;
+  border: 1px solid var(--cx-line);
+  background: var(--cx-surface);
+  padding: 0 12px;
+  font-size: 17px;
+  width: 100%;
+  color: var(--cx-ink);
+  font-family: var(--cx-font);
+}
+.cx-input:focus {
+  border: 2px solid var(--cx-accent);
+  outline: none;
+}
+.cx-input[aria-invalid="true"] { border-color: var(--cx-bad); }
+
+/* ---------- Campo de dinheiro (R$ fixo à esquerda) ---------- */
+.cx-money-in { position: relative; }
+.cx-money-in > span {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-weight: 700;
+  color: var(--cx-muted);
+  font-size: 18px;
+  pointer-events: none;
+}
+.cx-money-in .cx-input {
+  padding-left: 48px;
+  font-size: 22px;
+  font-weight: 700;
+  height: 56px;
+}
+
+/* ---------- Quick chips (radio) ---------- */
+.cx-quick {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cx-chip {
+  height: 38px;
+  min-width: 44px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--cx-line);
+  background: var(--cx-surface);
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--cx-ink);
+  cursor: pointer;
+  font-family: var(--cx-font);
+}
+.cx-chip:hover { border-color: var(--cx-accent-line); }
+.cx-chip[aria-checked="true"], .cx-chip[aria-pressed="true"] {
+  background: var(--cx-accent);
+  border-color: var(--cx-accent);
+  color: var(--cx-accent-ink);
+}
+.cx-chip[role="radio"] {
+  min-height: 44px;
+  height: auto;
+  padding: 8px 14px;
+  font-size: 14.5px;
+}
+
+/* ---------- KV (chave-valor) ---------- */
+.cx-kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 14.5px;
+  color: var(--cx-muted);
+}
+.cx-kv b { color: var(--cx-ink); font-weight: 600; }
+.cx-kv.tot b, .cx-kv.tot span { color: var(--cx-ink); font-weight: 800; }
+.cx-exp b { color: var(--cx-ink); }
+
+/* ---------- cx-box (grupo com título + kvs) ---------- */
+.cx-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--cx-line-soft);
+}
+.cx-box h3 { margin: 0 0 2px; font-size: 14px; color: var(--cx-muted); }
+.cx-hr { height: 1px; background: var(--cx-line-soft); margin: 2px 0; }
+
+/* ---------- cx-actions (grid 3 colunas: Colocar / Retirar / Fechar) ---------- */
+.cx-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.cx-actions .cx-btn {
+  justify-content: center;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.15;
+  min-height: 56px;
+  height: auto;
+}
+
+/* ---------- Movimentos ---------- */
+.cx-movs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+  max-height: 240px;
+  overflow: auto;
+}
+.cx-movs li {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+}
+.cx-movs li > span:first-child { color: var(--cx-muted); }
+.cx-movs li b { color: var(--cx-ink); font-weight: 700; }
+.cx-movs li.undone { color: var(--cx-muted); text-decoration: line-through; }
+.cx-movs .cx-link { padding: 4px 6px; min-height: 32px; }
+
+/* ---------- Resultado (fechamento) ---------- */
+.cx-res {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 14px;
+  font-size: 22px;
+  font-weight: 800;
+}
+.cx-res .sym {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  flex: none;
+}
+.cx-res.ok { background: var(--cx-accent-soft); color: var(--cx-accent); }
+.cx-res.ok .sym { background: var(--cx-accent); color: var(--cx-accent-ink); }
+.cx-res.sobra {
+  background: var(--cx-surface-2);
+  color: var(--cx-ink);
+  border: 1px solid var(--cx-accent-line);
+}
+.cx-res.sobra .sym { background: var(--cx-accent-line); color: var(--cx-ink); }
+.cx-res.falta {
+  background: var(--cx-surface-2);
+  color: var(--cx-ink);
+  border: 2px solid var(--cx-ink);
+}
+.cx-res.falta .sym { background: var(--cx-ink); color: var(--cx-bg); }
+
+/* ---------- Conta aberta ---------- */
+.cx-conta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--cx-line-soft);
+}
+
+/* ---------- Contar por notas e moedas ---------- */
+.cx-notes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--cx-surface-2);
+}
+.cx-notes label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.cx-notes .cx-input {
+  width: 68px;
+  height: 44px;
+  font-size: 16px;
+  text-align: center;
+  padding: 0 6px;
+}
+.cx-notes .coins { grid-column: 1 / -1; }
+.cx-notes .coins .cx-input { width: 120px; }
+.cx-notes-sum { grid-column: 1 / -1; font-weight: 700; color: var(--cx-ink); }
+
+/* ---------- Passo 3 (fica para amanhã) ---------- */
+.cx-take {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--cx-ink);
+  min-height: 22px;
+}
+.cx-print {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* ---------- Configurações: switch ---------- */
+.cx-switch {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--cx-line-soft);
+  cursor: pointer;
+}
+.cx-switch input {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  margin-top: 2px;
+  accent-color: var(--cx-accent);
+}
+.cx-switch span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cx-switch b { font-size: 16px; font-weight: 700; color: var(--cx-ink); }
+.cx-switch small { color: var(--cx-muted); font-size: 13.5px; }
+
+/* ---------- Seg (80 mm / 58 mm) ---------- */
+.cx-seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--cx-surface-2);
+  border: 1px solid var(--cx-line);
+}
+.cx-seg button {
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--cx-muted);
+  cursor: pointer;
+  font-family: var(--cx-font);
+}
+.cx-seg button[aria-pressed="true"] {
+  background: var(--cx-surface);
+  color: var(--cx-ink);
+  box-shadow: var(--cx-shadow);
+}
+
+/* ---------- Check (imprimir comprovante) ---------- */
+.cx-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  min-height: 44px;
+  cursor: pointer;
+}
+.cx-check input {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--cx-accent);
+}
+
+/* ---------- Note / Erro / Muted ---------- */
+.cx-note {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--cx-accent-soft);
+  border: 1px solid var(--cx-accent-line);
+  color: var(--cx-ink);
+  font-weight: 600;
+  font-size: 14.5px;
+}
+.cx-n { font-size: 13px; color: var(--cx-muted); }
+.cx-err {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--cx-bad);
+  min-height: 0;
+}
+.cx-err:empty { display: none; }
+.cx-meta, .cx-muted {
+  font-size: 14px;
+  color: var(--cx-muted);
+  font-weight: 500;
+}
+.cx-p { margin: 0; font-size: 16px; font-weight: 600; }
+
+/* ---------- Testar no protótipo ---------- */
+.cx-proto {
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--cx-line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--cx-muted);
+}
+.cx-proto .cx-link { font-size: 13px; padding: 6px 4px; }
+
+/* ---------- Comprovante ---------- */
+.cx-receipt {
+  width: 300px;
+  max-width: 100%;
+  margin: 0 auto;
+  background: var(--cx-paper);
+  color: var(--cx-paper-ink);
+  font-family: var(--cx-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 16px 14px;
+  border-radius: 4px;
+  border: 1px solid var(--cx-paper-line);
+  box-shadow: 0 8px 22px rgba(15, 30, 51, .18);
+  max-height: 46vh;
+  overflow: auto;
+}
+.cx-receipt.w58 { width: 224px; font-size: 11px; padding: 12px 10px; }
+.cx-receipt hr { border: 0; border-top: 1px dashed var(--cx-paper-line); margin: 8px 0; }
+.cx-receipt .r-c { text-align: center; }
+.cx-receipt .r-strong { font-weight: 700; }
+.cx-receipt .r-via {
+  margin: 8px 0;
+  text-align: center;
+  font-weight: 800;
+  font-size: 15px;
+  letter-spacing: .25em;
+  border: 2px solid var(--cx-paper-ink);
+  padding: 2px 0;
+}
+.cx-receipt .r-kv { display: flex; justify-content: space-between; gap: 8px; }
+.cx-receipt .r-item { padding-left: 10px; display: flex; justify-content: space-between; gap: 8px; }
+.cx-receipt .r-total { font-weight: 800; font-size: 14px; }
+.cx-receipt .r-small { font-size: 11px; }
+
+/* ---------- Seg "Vendas | Caixas" na tela Vendas ---------- */
+.cx-s-mode {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--cx-surface-2);
+  border: 1px solid var(--cx-line);
+  margin-left: 4px;
+}
+.cx-s-mode button {
+  height: 36px;
+  min-width: 84px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--cx-muted);
+  cursor: pointer;
+  font-family: var(--cx-font);
+}
+.cx-s-mode button[aria-pressed="true"] {
+  background: var(--cx-surface);
+  color: var(--cx-ink);
+  box-shadow: var(--cx-shadow);
+}
+
+/* ---------- Convite "Quero usar / Agora não" ---------- */
+.cx-invite {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-radius: 12px;
+  margin: 8px 16px;
+  background: #DDEBFF;
+  border: 1px solid #8FB4F2;
+  font-weight: 600;
+  color: var(--cx-ink);
+}
+.cx-invite span.acts { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* ---------- Tabela Caixas (cxrow / cxhead) ---------- */
+.cx-cxhead {
+  display: grid;
+  gap: 12px;
+  align-items: center;
+  padding: 7px 16px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--cx-surface-2);
+  min-height: 36px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--cx-muted);
+  border-bottom: 1px solid var(--cx-line);
+  grid-template-columns: minmax(96px, 1.1fr) minmax(90px, 1fr) 104px 92px 120px minmax(130px, 1.2fr);
+}
+.cx-cxrow {
+  display: grid;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--cx-line-soft);
+  background: var(--cx-surface);
+  text-align: left;
+  min-height: 56px;
+  width: 100%;
+  cursor: pointer;
+  grid-template-columns: minmax(96px, 1.1fr) minmax(90px, 1fr) 104px 92px 120px minmax(130px, 1.2fr);
+  color: var(--cx-ink);
+  font-family: var(--cx-font);
+}
+.cx-cxrow:hover { background: var(--cx-surface-2); }
+.cx-cxrow[aria-selected="true"] {
+  background: var(--cx-accent-soft);
+  box-shadow: inset 4px 0 0 var(--cx-accent);
+}
+.cx-cxrow .r { text-align: right; }
+.cx-c1 { display: flex; flex-direction: column; min-width: 0; }
+.cx-c1 b { font-size: 15px; font-weight: 800; }
+.cx-c1 small { color: var(--cx-muted); font-size: 12.5px; }
+.cx-c2, .cx-c3, .cx-c4 {
+  font-size: 14px;
+  color: var(--cx-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cx-c5 { font-weight: 800; }
+.cx-c5.r { text-align: right; }
+
+/* ---------- Chips de resultado / nchip ---------- */
+.cx-rchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.cx-rchip.ok { background: var(--cx-accent-soft); color: var(--cx-accent); }
+.cx-rchip.sobra {
+  background: var(--cx-surface-2);
+  color: var(--cx-ink);
+  border: 1px solid var(--cx-accent-line);
+}
+.cx-rchip.falta {
+  background: var(--cx-surface-2);
+  color: var(--cx-ink);
+  border: 1.5px solid var(--cx-ink);
+}
+.cx-nchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: var(--cx-accent-soft);
+  color: var(--cx-accent);
+}
+.cx-nchip::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* ---------- KPI (resumo em Vendas|Caixas) ---------- */
+.cx-s-summary {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.6fr) repeat(5, minmax(120px, 1fr));
+  gap: 8px;
+  padding: 0 16px 10px;
+}
+.cx-kpi {
+  padding: 9px 14px;
+  border-radius: 12px;
+  background: var(--cx-surface);
+  border: 1px solid var(--cx-line-soft);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  color: var(--cx-ink);
+  cursor: pointer;
+  font-family: var(--cx-font);
+}
+.cx-kpi small {
+  font-size: 12px;
+  color: var(--cx-muted);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cx-kpi b { font-size: 18px; font-weight: 800; }
+.cx-kpi .kpi-sub { font-size: 12px; color: var(--cx-muted); }
+.cx-kpi.main {
+  background: var(--cx-ink);
+  border-color: var(--cx-ink);
+  color: var(--cx-bg);
+}
+.cx-kpi.main small, .cx-kpi.main .kpi-sub { color: inherit; opacity: .8; }
+.cx-kpi.main b { font-size: 24px; letter-spacing: -.5px; }
+button.cx-kpi:hover { border-color: var(--cx-accent); }
+button.cx-kpi[aria-pressed="true"] {
+  border: 2px solid var(--cx-accent);
+  background: var(--cx-accent-soft);
+  padding: 8px 13px;
+}
+button.cx-kpi:disabled { cursor: default; opacity: 1; }
+
+/* ---------- Detalhe lateral do caixa selecionado ---------- */
+.cx-s-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  min-height: 0;
+  overflow: auto;
+  background: var(--cx-surface);
+  border-radius: 14px;
+  box-shadow: var(--cx-shadow);
+  border: 1px solid var(--cx-line-soft);
+}
+.cx-s-detail .d-top small {
+  display: block;
+  color: var(--cx-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.cx-s-detail .d-top h2 {
+  margin: 2px 0;
+  font-size: 26px;
+  letter-spacing: -.5px;
+  line-height: 1.1;
+  font-weight: 800;
+}
+.cx-s-detail .d-top .who {
+  font-size: 14px;
+  color: var(--cx-muted);
+}
+.cx-s-detail h3 {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--cx-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-weight: 700;
+}
+.cx-s-detail .d-kv {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14.5px;
+  padding: 3px 0;
+}
+.cx-s-detail .d-kv.cx-strong span,
+.cx-s-detail .d-kv.cx-strong b { color: var(--cx-ink); font-weight: 800; }
+.cx-s-detail .d-actions {
+  display: grid;
+  gap: 8px;
+}
+.cx-s-detail .d-actions .cx-btn {
+  width: 100%;
+  justify-content: center;
+}
+.cx-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 14px;
+}
+.cx-timeline li {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
+}
+.cx-timeline li span { color: var(--cx-muted); font-size: 13px; }
+
+/* ---------- Empty state ---------- */
+.cx-empty {
+  padding: 40px 16px;
+  text-align: center;
+  color: var(--cx-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.cx-empty b { color: var(--cx-ink); font-size: 18px; font-weight: 800; }
+
+/* ---------- Toast ---------- */
+.cx-toast {
+  position: fixed;
+  left: 50%;
+  top: 72px;
+  transform: translateX(-50%);
+  z-index: 60;
+  background: var(--cx-ink);
+  color: var(--cx-bg);
+  padding: 12px 18px;
+  border-radius: 12px;
+  font-weight: 600;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .25);
+  max-width: calc(100% - 32px);
+  font-family: var(--cx-font);
+}
+
+/* ---------- Responsivo ---------- */
+@media (max-width: 1250px) {
+  .cx-cxrow, .cx-cxhead {
+    grid-template-columns: minmax(96px, 1fr) 100px 92px 110px minmax(120px, 1.2fr);
+  }
+  .cx-cxrow .cx-c4 { display: none; }
+  .cx-cxhead span:nth-child(4) { display: none; }
+  .cx-rchip { white-space: normal; }
+}
+@media (max-width: 700px) {
+  .cx-cxrow { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; }
+  .cx-cxrow .cx-c2, .cx-cxrow .cx-c4 { display: none; }
+  .cx-cxhead { display: none; }
+  .cx-c3 { grid-column: 1; font-size: 13px; }
+  .cx-c5 { grid-column: 2; grid-row: 1; text-align: right; }
+  .cx-c6 { grid-column: 2; grid-row: 2; text-align: right; }
+  .cx-s-mode button { height: 44px; }
+}
+@media (max-width: 600px) {
+  .cx-modal { width: 100%; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+  .cx-overlay { padding: 0; }
+  .cx-m-foot .cx-btn { flex: 1 1 auto; justify-content: center; }
+  .cx-actions { grid-template-columns: 1fr; }
+  .cx-res { font-size: 19px; }
+}
+@media (max-width: 999px) {
+  .cx-s-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cx-kpi.main { grid-column: span 3; }
+}
+
+/* ---------- Abas Vendas | Caixas (Pdv.tsx view=vendas) ---------- */
+.cx-aba-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--cx-line-soft);
+  background: var(--cx-surface-2);
+  flex-shrink: 0;
+}
+.cx-aba {
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-family: var(--cx-font);
+  font-weight: 600;
+  font-size: 14.5px;
+  color: var(--cx-muted);
+  cursor: pointer;
+}
+.cx-aba:hover { background: var(--cx-surface); color: var(--cx-ink); }
+.cx-aba.cx-aba-ativa {
+  background: var(--cx-surface);
+  color: var(--cx-ink);
+  box-shadow: var(--cx-shadow);
+}

@@ -1,6 +1,6 @@
 // Barra do topo do PDV: logo, nome do caixa + empresa, pill online, botão Vendas.
 import { ClipboardList, ShoppingCart, Wifi, WifiOff } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 
 type Empresa = { id: number; nome_fantasia?: string | null; razao_social?: string };
 
@@ -9,11 +9,14 @@ export default function PdvTopbar({
   operadorNome,
   onOpenVendas,
   viewAtual,
+  extraRight,
 }: {
   empresa: Empresa | null;
   operadorNome: string;
   onOpenVendas?: () => void;
   viewAtual?: 'caixa' | 'vendas';
+  /** V1.2 Caixa: slot opcional pro botão de caixa, renderizado antes do Vendas. */
+  extraRight?: ReactNode;
 }) {
   const [online, setOnline] = useState<boolean>(navigator.onLine);
   useEffect(() => {
@@ -45,6 +48,7 @@ export default function PdvTopbar({
         <small className="text-xs opacity-70 truncate">Operador: {operadorNome}</small>
       </div>
       <div className="ml-auto flex items-center gap-2">
+        {extraRight}
         {onOpenVendas && (
           <button
             type="button"

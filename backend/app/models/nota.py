@@ -36,6 +36,12 @@ class Nota(SQLModel, table=True):
     # PDV V1.1: quantas vezes o comprovante não-fiscal foi impresso (1ª via sem marca, 2ª+ com selo).
     impressoes_comprovante: int = Field(default=0)
 
+    # PDV V1.2: FK solta pro caixa que gravou essa venda (NULL = venda sem caixa aberto,
+    # ex: só PIX/cartão com a chave caixa_ativo ligada, ou qualquer venda com a chave
+    # desligada). Sem FK física pra evitar cópia da tabela no MySQL; integridade fica
+    # no serviço pdv_caixa_service.vincular().
+    caixa_id: Optional[int] = Field(default=None, index=True)
+
     criado_em: datetime = Field(default_factory=datetime.utcnow)
     atualizado_em: datetime = Field(default_factory=datetime.utcnow)
     # Cursor de piggyback do GET /integracao/notas?com_mudancas=true. Quando o

@@ -1,12 +1,13 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.models.database import init_db
-from app.api import auth, empresas, regras_fiscais, notas, integracao, admin, dashboard, contador, clientes, pdv
+from app.api import auth, empresas, regras_fiscais, notas, integracao, admin, dashboard, contador, clientes, pdv, pdv_caixa
 from app.api.produtos import router as produtos_router, ncm_router
 # Import garante que SQLModel enxergue a tabela no create_all() em fresh DB.
 from app.models import envio_contador_log  # noqa: F401
 from app.models import cliente  # noqa: F401
 from app.models import produto  # noqa: F401
+from app.models import pdv_caixa as _pdv_caixa_models  # noqa: F401
 from app.services.scheduler import iniciar_scheduler, parar_scheduler
 
 app = FastAPI(title="InnoNFe API", description="API para emissão fiscal", version="1.0.0")
@@ -50,6 +51,7 @@ app.include_router(clientes.router)
 app.include_router(produtos_router)
 app.include_router(ncm_router)
 app.include_router(pdv.router)
+app.include_router(pdv_caixa.router)
 
 # Servir o frontend (React dist)
 import os

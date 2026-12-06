@@ -19,7 +19,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query
 from sqlmodel import Session, select
 
 from app.api.auth import get_current_user
@@ -29,6 +29,7 @@ from app.models.empresa import Empresa
 from app.models.nota import Nota
 from app.models.usuario import Usuario
 from app.schemas.nota import NotaResponse, ReceberVendaPayload
+from app.services import pdv_caixa_service
 
 # ---------------------------------------------------------------------------
 # Tabelas auxiliares V1.1
@@ -251,11 +252,19 @@ def _verificar_empresa(empresa_id: int, session: Session, user: Usuario) -> Empr
 def criar_venda_pdv(
     empresa_id: int,
     payload: ReceberVendaPayload = Body(...),
+    x_terminal: Optional[str] = Header(default=None, alias="X-Terminal"),
     session: Session = Depends(get_session),
     user: Usuario = Depends(get_current_user),
 ):
     """Grava a venda do PDV como rascunho e devolve o `NotaResponse` pra
     o front redirecionar o operador pra /emitir?rascunho={id}&empresa_id={id}.
+
+    V1.2 Caixa: se pdv_config.caixa_ativo=True pra essa empresa, chama
+    pdv_caixa_service.vincular antes do commit:
+    - caixa aberto no terminal → preenche nota.caixa_id
+    - caixa fechado + venda em dinheiro → 409 CAIXA_FECHADO (front abre modal)
+    - caixa fechado + venda sem dinheiro → passa com caixa_id=NULL
+    Com caixa_ativo=False (default/compat V1.1): vincular é no-op.
     """
     _verificar_empresa(empresa_id, session, user)
     _verificar_pendencia_fila_fiscal(user, session)
@@ -273,6 +282,13 @@ def criar_venda_pdv(
         modelo="65",  # Default PDV = NFC-e; operador pode trocar pra 55 na /emitir
         numero_venda=payload.numero_pedido_externo,
     )
+
+    # V1.2: detecta dinheiro no payload pra decidir trava do caixa. '01' = Dinheiro (SEFAZ tPag).
+    tem_dinheiro = any(
+        (p.meio_pagamento == "01") and (float(p.valor or 0) > 0)
+        for p in (payload.pagamentos or [])
+    )
+    pdv_caixa_service.vincular(session, nota, x_terminal, tem_dinheiro)
 
     session.add(nota)
     session.commit()
