@@ -850,6 +850,7 @@ export default function EmpresaForm() {
           <div className="flex flex-col gap-1.5 max-w-xs">
             <label className="text-xs font-bold text-muted uppercase">Regime tributário</label>
             <select name="regime_tributario" value={formData.regime_tributario} onChange={handleChange} className="bg-field border border-line rounded-lg px-3 py-2 text-sm focus:border-i9 outline-none">
+              <option value="MEI">MEI</option>
               <option value="Simples Nacional">Simples Nacional</option>
               <option value="Lucro Presumido">Lucro Presumido</option>
               <option value="Lucro Real">Lucro Real</option>
