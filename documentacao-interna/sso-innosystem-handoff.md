@@ -4,8 +4,10 @@ Doc pra o próximo agente que vai subir essas mudanças em produção. Implement
 
 **O que esse SSO faz:** usuário loga no InnoFiscal, abre o perfil, cola o `sso_token` que copiou do InnoSystem (`innobyte-frontend.fly.dev` → "Token SSO (InnoFiscal)"). A partir daí o item **Etiquetas** aparece no menu lateral do InnoFiscal e abre o InnoSystem já logado em nova aba. Token fixo, trocado server-to-server por ticket single-use de 60s. Token nunca passa pelo browser.
 
+**SSO é bidirecional:** quando o cliente abre Etiquetas via SSO, o InnoFiscal passa junto a `X-API-Key` dele. O InnoSystem guarda e usa pra chamar a API de produtos do InnoFiscal e alimentar a tela de impressão em lote. Isso é automático — primeira vez que o cliente clica no "Etiquetas", libera. Veja seção **"Produtos pro InnoSystem"** abaixo.
+
 Contratos externos (InnoSystem, ambiente `https://innobyte.fly.dev`):
-- `POST /api/sso/ticket` — header `X-SSO-Token: <token>` → `{ticket, expires_in}` ou 401 genérico
+- `POST /api/sso/ticket` — header `X-SSO-Token: <token>` + opcional `X-Innofiscal-Api-Key: <token_integracao>` → `{ticket, expires_in}` ou 401 genérico
 - Frontend abre `https://innobyte-frontend.fly.dev/sso?ticket=<ticket>`
 
 ---
@@ -21,7 +23,8 @@ Contratos externos (InnoSystem, ambiente `https://innobyte.fly.dev`):
 | `backend/app/schemas/usuario.py` | EDIT | `UsuarioResponse` ganha `tem_innosystem_sso_token: bool` (flag, não o valor). Novos schemas `InnosystemTokenRequest` e `InnosystemTokenResponse` |
 | `backend/app/api/auth.py` | EDIT | Novos endpoints `GET /auth/me/innosystem-token` e `PATCH /auth/me/innosystem-token` (validação 20..128 chars, sem whitespace). `get_me` passa a computar o flag |
 | `backend/app/core/config.py` | EDIT | 3 settings novas (override via env): `innosystem_api_base_url`, `innosystem_web_base_url`, `innosystem_sso_timeout_seconds` |
-| `backend/app/api/innosystem.py` | NOVO | Router `/innosystem`. `POST /innosystem/sso-link` chama InnoSystem server-to-server com httpx. Mapeia 401/429/5xx/timeout/JSON inválido pra HTTPException com mensagem legível |
+| `backend/app/api/innosystem.py` | NOVO + EDIT | Router `/innosystem`. `POST /innosystem/sso-link` chama InnoSystem server-to-server com httpx. Agora envia junto o header `X-Innofiscal-Api-Key: {current_user.token_integracao}` pra SSO bidirecional. Mapeia 401/429/5xx/timeout/JSON inválido pra HTTPException com mensagem legível |
+| `backend/app/api/integracao.py` | EDIT | Novo endpoint `GET /integracao/produtos?busca=&empresa_id=&limit=&offset=` — auth via `X-API-Key` existente, lista produtos de todas as empresas do usuário. Retorna `{items, total, limit, offset}` com `{id, empresa_id, empresa_nome, codigo, ean, nome, ncm, preco_venda, ativo}` por produto. É o endpoint que o InnoSystem consome na tela de impressão em lote |
 | `backend/app/main.py` | EDIT | Import + `include_router(innosystem.router)` |
 
 ### Frontend
@@ -115,6 +118,52 @@ alembic downgrade -1
 ```
 
 A coluna é nullable e nunca é lida fora dos endpoints novos, então tecnicamente pode deixar aplicada mesmo com o backend anterior rodando (ele ignora a coluna). Rollback só do código também é seguro.
+
+---
+
+## Produtos pro InnoSystem
+
+Novo endpoint público (autenticado via `X-API-Key` como `/integracao/notas`):
+
+```
+GET /integracao/produtos?busca=&empresa_id=&limit=50&offset=0
+Header: X-API-Key: <token_integracao do usuário>
+```
+
+**Query params (todos opcionais):**
+
+| Param | Tipo | Default | Nota |
+|---|---|---|---|
+| `busca` | string | — | LIKE em nome, código ou EAN (case-insensitive) |
+| `empresa_id` | int | — | Filtra uma empresa específica do usuário |
+| `apenas_ativos` | bool | true | `false` inclui inativos |
+| `limit` | int 1..200 | 50 | |
+| `offset` | int ≥ 0 | 0 | |
+
+**Resposta (200):**
+
+```json
+{
+  "items": [
+    {
+      "id": 42,
+      "empresa_id": 3,
+      "empresa_nome": "Padaria Pão Nosso",
+      "codigo": "PAN001",
+      "ean": "7891234567890",
+      "nome": "Pão Francês 50g",
+      "ncm": "19059090",
+      "preco_venda": 0.85,
+      "ativo": true
+    }
+  ],
+  "total": 134,
+  "limit": 50,
+  "offset": 0
+}
+```
+
+Mesmos códigos de erro que `/integracao/notas` (401 sem key / inválida, 403 inativo).
 
 ---
 

@@ -1251,3 +1251,113 @@ async def criar_sessao_sso(
         usuario_id=usuario.id,
         redirect_url=redirect,
     )
+
+
+# --- Produtos pra impressão de etiquetas (InnoSystem consome) ------------------
+#
+# Lista produtos de TODAS as empresas do usuário dono do X-API-Key. Projetado
+# pra alimentar a tela de impressão em lote do InnoSystem — por isso o payload
+# é enxuto (só o que a etiqueta usa).
+
+
+class ProdutoEtiquetaItem(BaseModel):
+    id: int
+    empresa_id: int
+    empresa_nome: str = Field(description="nome_fantasia da empresa (ou razão social)")
+    codigo: str
+    ean: Optional[str] = None
+    nome: str
+    ncm: Optional[str] = None
+    preco_venda: float
+    ativo: bool
+
+
+class ProdutosEtiquetaResponse(BaseModel):
+    items: List[ProdutoEtiquetaItem]
+    total: int
+    limit: int
+    offset: int
+
+
+@router.get("/produtos", response_model=ProdutosEtiquetaResponse)
+async def listar_produtos_integracao(
+    busca: Optional[str] = Query(
+        None,
+        max_length=120,
+        description="Busca por nome, código ou EAN (case-insensitive, LIKE)",
+    ),
+    empresa_id: Optional[int] = Query(
+        None,
+        description="Filtrar por uma empresa específica do usuário",
+    ),
+    apenas_ativos: bool = Query(True, description="Se false, inclui produtos desativados"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    usuario: Usuario = Depends(get_user_by_api_key),
+    session: Session = Depends(get_session),
+):
+    """
+    Lista produtos de todas as empresas do usuário (filtrável por `empresa_id`).
+
+    Formato pensado pra impressão de etiqueta: código, EAN, nome, preço, NCM.
+    Paginação com `limit`/`offset` e `total` global pra UI mostrar barra.
+    """
+    # Importa aqui pra evitar import cycle no topo (produto.py não usa nada
+    # desse arquivo, mas mantém o arquivo leve).
+    from app.models.produto import Produto
+
+    # Resolve empresas do usuário em uma query só (dono + opcional não deletada
+    # e não bloqueada — segue o mesmo filtro que a tela normal usaria).
+    empresas_query = select(Empresa).where(
+        Empresa.usuario_id == usuario.id,
+        Empresa.deletada_em.is_(None),  # type: ignore[union-attr]
+    )
+    if empresa_id is not None:
+        empresas_query = empresas_query.where(Empresa.id == empresa_id)
+
+    empresas = session.exec(empresas_query).all()
+    if not empresas:
+        return ProdutosEtiquetaResponse(items=[], total=0, limit=limit, offset=offset)
+
+    empresa_ids = [e.id for e in empresas]
+    empresa_nome_por_id = {
+        e.id: (e.nome_fantasia or e.razao_social or f"Empresa {e.id}")
+        for e in empresas
+    }
+
+    stmt = select(Produto).where(Produto.empresa_id.in_(empresa_ids))  # type: ignore[attr-defined]
+    if apenas_ativos:
+        stmt = stmt.where(Produto.ativo == True)  # noqa: E712
+    if busca:
+        termo = f"%{busca.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Produto.nome.ilike(termo),  # type: ignore[attr-defined]
+                Produto.codigo.ilike(termo),  # type: ignore[attr-defined]
+                Produto.ean.ilike(termo),  # type: ignore[attr-defined]
+            )
+        )
+
+    # Total antes do paginar — necessário pra UI mostrar "X de Y".
+    total = len(session.exec(stmt).all())
+
+    produtos = session.exec(
+        stmt.order_by(Produto.nome).offset(offset).limit(limit)  # type: ignore[attr-defined]
+    ).all()
+
+    items = [
+        ProdutoEtiquetaItem(
+            id=p.id,
+            empresa_id=p.empresa_id,
+            empresa_nome=empresa_nome_por_id.get(p.empresa_id, ""),
+            codigo=p.codigo,
+            ean=p.ean,
+            nome=p.nome,
+            ncm=p.ncm_codigo,
+            preco_venda=float(p.venda),
+            ativo=p.ativo,
+        )
+        for p in produtos
+    ]
+
+    return ProdutosEtiquetaResponse(items=items, total=total, limit=limit, offset=offset)

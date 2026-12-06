@@ -57,12 +57,19 @@ async def gerar_sso_link(
 
     url = f"{settings.innosystem_api_base_url.rstrip('/')}/api/sso/ticket"
 
+    # Headers:
+    # - X-SSO-Token: autentica o cliente no InnoSystem.
+    # - X-Innofiscal-Api-Key: opcional, mas quando enviado o InnoSystem guarda
+    #   no usuário dono do sso_token e usa pra chamar a API do InnoFiscal
+    #   (ex: listar produtos pra impressão de etiqueta). Nunca entra em cache
+    #   nem trafega via browser — só server-to-server neste ponto.
+    headers = {"X-SSO-Token": sso_token}
+    if current_user.token_integracao:
+        headers["X-Innofiscal-Api-Key"] = current_user.token_integracao
+
     try:
         async with httpx.AsyncClient(timeout=settings.innosystem_sso_timeout_seconds) as client:
-            resp = await client.post(
-                url,
-                headers={"X-SSO-Token": sso_token},
-            )
+            resp = await client.post(url, headers=headers)
     except httpx.TimeoutException:
         logger.warning("[innosystem] /sso/ticket timeout usuario_id=%s", current_user.id)
         raise HTTPException(
