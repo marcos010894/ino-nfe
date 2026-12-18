@@ -1276,7 +1276,13 @@ def _parse_data_range(data_inicio: Optional[str], data_fim: Optional[str]) -> tu
     """Converte strings YYYY-MM-DD do frontend em (inicio 00:00, fim 23:59).
 
     Fallback: se `data_inicio` vier vazio, usa 1º dia do mês atual UTC — evita
-    o caller ter que calcular. `data_fim` vazio = agora."""
+    o caller ter que calcular. `data_fim` vazio = agora.
+
+    Ajuste BR→UTC (+3h): `Nota.criado_em` é gravado via `datetime.utcnow()`
+    naive. Nota emitida dia D às 21h BR grava `criado_em` em D+1 00:xx UTC e
+    some do filtro quando o range é interpretado como UTC. Expandimos a janela
+    em +3h pra bater com o shift horário (UTC-3 America/Sao_Paulo).
+    """
     if data_inicio:
         try:
             ini = datetime.strptime(data_inicio, "%Y-%m-%d")
@@ -1294,7 +1300,7 @@ def _parse_data_range(data_inicio: Optional[str], data_fim: Optional[str]) -> tu
             fim = datetime.utcnow()
     else:
         fim = datetime.utcnow()
-    return ini, fim
+    return ini + timedelta(hours=3), fim + timedelta(hours=3)
 
 
 def _parse_modelos(modelos: Optional[str], modelo_legado: Optional[str]) -> list[str]:
