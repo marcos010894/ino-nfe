@@ -151,6 +151,7 @@ export default function Layout() {
     { name: 'Meu perfil', path: '/perfil', icon: <UserCog size={18} />, adminOnly: false, show: true },
     { name: 'Admin · Dashboard', path: '/admin/dashboard', icon: <Gauge size={18} />, adminOnly: true, show: true },
     { name: 'Admin · Empresas', path: '/admin/empresas', icon: <ShieldCheck size={18} />, adminOnly: true, show: true },
+    { name: 'Admin · Auditoria SEFAZ', path: '/admin/sefaz', icon: <ShieldCheck size={18} />, adminOnly: true, show: true },
   ];
   const navItems = allNavItems.filter(item => item.show && (!item.adminOnly || user.is_admin));
 

@@ -17,11 +17,13 @@ FORA de escopo (deixar pra próxima):
   - Ver notas de outros donos
   - Log de auditoria
 """
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import func
 from sqlmodel import Session, select
@@ -849,4 +851,301 @@ def metricas_globais(
         notas_mes=breakdown,
         valor_total_mes=round(valor_total_mes, 2),
         top_5_empresas_por_notas=top_5,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Auditoria SEFAZ — cruza DB local vs ACBr/SEFAZ por empresa e período
+# ---------------------------------------------------------------------------
+# Motivação (2026-12-16): contador de uma empresa reportou valor de
+# notas emitidas no mês diferente do que o sistema mostrava. Causa foi
+# combinação de (a) cancelamento rejeitado pela SEFAZ (>30min) persistido
+# como "cancelada" local e (b) nNF duplicada por timeout na emissão
+# (SEFAZ autorizou duas notas idênticas, sistema só registrou uma).
+# Este endpoint automatiza a varredura pra qualquer empresa/período.
+
+class NotaDivergente(BaseModel):
+    numero: int
+    serie: int
+    valor: float
+    data_emissao: Optional[str] = None
+    chave_acesso: Optional[str] = None
+    acbr_id: Optional[str] = None
+    id_local: Optional[int] = None
+    status_local: Optional[str] = None
+    status_sefaz: Optional[str] = None
+
+
+class ResumoModelo(BaseModel):
+    local_autorizadas_qtd: int = 0
+    local_autorizadas_valor: float = 0.0
+    local_canceladas_qtd: int = 0
+    local_canceladas_valor: float = 0.0
+    sefaz_autorizadas_qtd: int = 0
+    sefaz_autorizadas_valor: float = 0.0
+    sefaz_canceladas_qtd: int = 0
+    valor_risco: float = 0.0
+    faltam_no_sistema: List[NotaDivergente] = []
+    canceladas_divergentes: List[NotaDivergente] = []
+    faltam_no_sefaz: List[NotaDivergente] = []
+
+
+class AuditSefazResponse(BaseModel):
+    empresa_id: int
+    empresa_nome: str
+    cnpj: str
+    periodo_inicio: str
+    periodo_fim: str
+    modelos: Dict[str, ResumoModelo]
+    resumo: Dict[str, float]
+
+
+# BRT (UTC-3) → janela UTC pra cobrir o dia inteiro sem perder notas que
+# nasceram entre 21h e 00h BRT e ficam registradas como dia seguinte UTC
+# (o bug que fez a Querida Jo "perder" R$1.113 em novembro no relatório).
+BRT_OFFSET_HOURS = 3
+
+
+def _janela_brt_para_utc(data_inicio: str, data_fim: str) -> tuple[datetime, datetime]:
+    """Converte YYYY-MM-DD BRT → range UTC. `data_fim` é inclusive (até 23:59:59 BRT)."""
+    try:
+        d_ini = datetime.strptime(data_inicio, "%Y-%m-%d")
+        d_fim = datetime.strptime(data_fim, "%Y-%m-%d")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Datas no formato YYYY-MM-DD.")
+    if d_fim < d_ini:
+        raise HTTPException(status_code=400, detail="data_fim anterior a data_inicio.")
+    utc_ini = d_ini + timedelta(hours=BRT_OFFSET_HOURS)
+    utc_fim = d_fim + timedelta(days=1, hours=BRT_OFFSET_HOURS)  # exclusive
+    return utc_ini, utc_fim
+
+
+async def _listar_acbr_paginado(
+    cli: httpx.AsyncClient,
+    base_url: str,
+    headers: Dict[str, str],
+    recurso: str,
+    cnpj: str,
+    ambiente: str = "producao",
+) -> List[Dict[str, Any]]:
+    """Paginação OData `$top=100 + $skip` até esvaziar. Cap defensivo 5k notas."""
+    items: List[Dict[str, Any]] = []
+    skip = 0
+    page = 100
+    while skip < 5000:
+        try:
+            r = await cli.get(
+                f"{base_url}/{recurso}",
+                params={"cpf_cnpj": cnpj, "ambiente": ambiente,
+                        "$top": page, "$skip": skip},
+                headers=headers,
+                timeout=30.0,
+            )
+        except httpx.RequestError:
+            break
+        if r.status_code != 200:
+            break
+        data = r.json().get("data", []) if isinstance(r.json(), dict) else []
+        if not data:
+            break
+        items.extend(data)
+        if len(data) < page:
+            break
+        skip += page
+    return items
+
+
+def _dentro_janela(data_emissao_iso: Optional[str], utc_ini: datetime, utc_fim: datetime) -> bool:
+    if not data_emissao_iso:
+        return False
+    try:
+        # ACBr devolve "2026-11-26T17:29:38Z"
+        dt_str = data_emissao_iso.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(dt_str).replace(tzinfo=None)
+    except ValueError:
+        return False
+    return utc_ini <= dt < utc_fim
+
+
+@router.get("/sefaz-audit", response_model=AuditSefazResponse)
+async def auditoria_sefaz(
+    empresa_id: int = Query(..., description="ID da empresa pra auditar"),
+    data_inicio: str = Query(..., description="YYYY-MM-DD (BRT)"),
+    data_fim: str = Query(..., description="YYYY-MM-DD (BRT, inclusive)"),
+    modelo: str = Query("todos", pattern="^(55|65|todos)$"),
+    session: Session = Depends(get_session),
+    _admin: Usuario = Depends(get_current_admin),
+):
+    """Cruza DB local vs ACBr/SEFAZ pra uma empresa no período.
+
+    Detecta 3 tipos de divergência:
+    - **faltam_no_sistema**: notas AUTORIZADAS na SEFAZ que não estão no DB
+      (emissão duplicada por timeout, ou importada por fora)
+    - **canceladas_divergentes**: notas marcadas como `cancelada` local mas
+      que a SEFAZ continua autorizando (cancelamento rejeitado por prazo
+      ou outro motivo — cStat 501 típico em NFC-e >30min)
+    - **faltam_no_sefaz**: notas `autorizada` local sem equivalente ACBr
+      (sync pendente ou nota órfã)
+
+    `valor_risco` = soma dos valores das 2 primeiras categorias — é a
+    diferença que o contador vai cobrar.
+    """
+    empresa = session.get(Empresa, empresa_id)
+    if not empresa:
+        raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+    cnpj = re.sub(r"\D", "", empresa.cnpj or "")
+    if len(cnpj) != 14:
+        raise HTTPException(status_code=400, detail=f"CNPJ inválido: {empresa.cnpj}")
+
+    utc_ini, utc_fim = _janela_brt_para_utc(data_inicio, data_fim)
+
+    # Quais modelos consultar — respeita flags emite_nfe/emite_nfce
+    modelos_pedidos: List[str] = []
+    if modelo in ("55", "todos") and empresa.emite_nfe:
+        modelos_pedidos.append("55")
+    if modelo in ("65", "todos") and empresa.emite_nfce:
+        modelos_pedidos.append("65")
+    if not modelos_pedidos:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Empresa não emite modelo {modelo} (emite_nfe={empresa.emite_nfe}, emite_nfce={empresa.emite_nfce}).",
+        )
+
+    svc = ACBrAPIService()
+    try:
+        token = await svc._get_access_token()
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Falha ao autenticar com ACBr: {e}")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    por_modelo: Dict[str, ResumoModelo] = {}
+
+    async with httpx.AsyncClient() as cli:
+        for mod in modelos_pedidos:
+            recurso = "nfe" if mod == "55" else "nfce"
+            # --- Local
+            local_rows = session.exec(
+                select(
+                    Nota.id, Nota.numero, Nota.serie, Nota.status,
+                    Nota.valor_total, Nota.chave_acesso, Nota.acbr_id, Nota.criado_em,
+                ).where(
+                    Nota.empresa_id == empresa_id,
+                    Nota.modelo == mod,
+                    Nota.numero.is_not(None),
+                    Nota.criado_em >= utc_ini,
+                    Nota.criado_em < utc_fim,
+                )
+            ).all()
+            local_idx: Dict[tuple, Dict[str, Any]] = {}
+            for row in local_rows:
+                key = (int(row[1]), int(row[2] or 1))
+                local_idx[key] = {
+                    "id_local": row[0],
+                    "status": row[3],
+                    "valor": float(row[4] or 0.0),
+                    "chave": row[5],
+                    "acbr_id": row[6],
+                    "criado_em": row[7],
+                }
+
+            # --- ACBr/SEFAZ (lista tudo da empresa, filtra por data no cliente)
+            sefaz_items_all = await _listar_acbr_paginado(
+                cli, svc.base_url, headers, recurso, cnpj,
+            )
+            sefaz_idx: Dict[tuple, Dict[str, Any]] = {}
+            for it in sefaz_items_all:
+                n = int(it.get("numero") or 0)
+                s = int(it.get("serie") or 0)
+                if not n or not s:
+                    continue
+                if not _dentro_janela(it.get("data_emissao"), utc_ini, utc_fim):
+                    continue
+                sefaz_idx[(n, s)] = it
+
+            resumo = ResumoModelo()
+            # Agregados local
+            for v in local_idx.values():
+                if v["status"] == "autorizada":
+                    resumo.local_autorizadas_qtd += 1
+                    resumo.local_autorizadas_valor += v["valor"]
+                elif v["status"] == "cancelada":
+                    resumo.local_canceladas_qtd += 1
+                    resumo.local_canceladas_valor += v["valor"]
+            # Agregados SEFAZ
+            for it in sefaz_idx.values():
+                st = it.get("status")
+                v_ = float(it.get("valor_total") or 0.0)
+                if st == "autorizado":
+                    resumo.sefaz_autorizadas_qtd += 1
+                    resumo.sefaz_autorizadas_valor += v_
+                elif st == "cancelado":
+                    resumo.sefaz_canceladas_qtd += 1
+
+            # Divergências
+            for key, it in sefaz_idx.items():
+                if it.get("status") != "autorizado":
+                    continue
+                n, s = key
+                v_ = float(it.get("valor_total") or 0.0)
+                if key not in local_idx:
+                    resumo.faltam_no_sistema.append(NotaDivergente(
+                        numero=n, serie=s, valor=v_,
+                        data_emissao=it.get("data_emissao"),
+                        chave_acesso=it.get("chave_acesso") or it.get("chave"),
+                        acbr_id=it.get("id"),
+                        status_sefaz="autorizado",
+                    ))
+                    resumo.valor_risco += v_
+                elif local_idx[key]["status"] == "cancelada":
+                    lo = local_idx[key]
+                    resumo.canceladas_divergentes.append(NotaDivergente(
+                        numero=n, serie=s, valor=lo["valor"],
+                        chave_acesso=lo["chave"],
+                        acbr_id=lo["acbr_id"],
+                        id_local=lo["id_local"],
+                        status_local="cancelada",
+                        status_sefaz="autorizado",
+                    ))
+                    resumo.valor_risco += lo["valor"]
+
+            for key, lo in local_idx.items():
+                if lo["status"] != "autorizada":
+                    continue
+                if key not in sefaz_idx:
+                    n, s = key
+                    resumo.faltam_no_sefaz.append(NotaDivergente(
+                        numero=n, serie=s, valor=lo["valor"],
+                        chave_acesso=lo["chave"],
+                        acbr_id=lo["acbr_id"],
+                        id_local=lo["id_local"],
+                        status_local="autorizada",
+                        status_sefaz=None,
+                    ))
+
+            # Round valores pra 2 casas (floats de float32 geram 219.90000000003)
+            resumo.local_autorizadas_valor = round(resumo.local_autorizadas_valor, 2)
+            resumo.local_canceladas_valor = round(resumo.local_canceladas_valor, 2)
+            resumo.sefaz_autorizadas_valor = round(resumo.sefaz_autorizadas_valor, 2)
+            resumo.valor_risco = round(resumo.valor_risco, 2)
+            por_modelo[mod] = resumo
+
+    resumo_global = {
+        "local_total_autorizadas": round(sum(m.local_autorizadas_valor for m in por_modelo.values()), 2),
+        "sefaz_total_autorizadas": round(sum(m.sefaz_autorizadas_valor for m in por_modelo.values()), 2),
+        "valor_risco_total": round(sum(m.valor_risco for m in por_modelo.values()), 2),
+        "diff_sefaz_menos_local": round(
+            sum(m.sefaz_autorizadas_valor for m in por_modelo.values())
+            - sum(m.local_autorizadas_valor for m in por_modelo.values()),
+            2,
+        ),
+    }
+
+    return AuditSefazResponse(
+        empresa_id=empresa.id,
+        empresa_nome=empresa.nome_fantasia or empresa.razao_social,
+        cnpj=cnpj,
+        periodo_inicio=data_inicio,
+        periodo_fim=data_fim,
+        modelos=por_modelo,
+        resumo=resumo_global,
     )

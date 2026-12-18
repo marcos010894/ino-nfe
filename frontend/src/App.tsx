@@ -18,6 +18,7 @@ import ClientesList from './pages/clientes/ClientesList';
 import ClienteForm from './pages/clientes/ClienteForm';
 import EmpresasAdmin from './pages/admin/EmpresasAdmin';
 import DashboardAdmin from './pages/admin/DashboardAdmin';
+import SefazAudit from './pages/admin/SefazAudit';
 import CadastroProduto from './pages/produtos/CadastroProduto';
 import ProdutosList from './pages/produtos/ProdutosList';
 import Pdv from './pages/pdv/Pdv';
@@ -60,6 +61,7 @@ export default function App() {
           <Route path="admin" element={<Navigate to="/admin/dashboard" replace />} />
           <Route path="admin/dashboard" element={<DashboardAdmin />} />
           <Route path="admin/empresas" element={<EmpresasAdmin />} />
+          <Route path="admin/sefaz" element={<SefazAudit />} />
           <Route path="produtos" element={<ProdutosList />} />
           <Route path="produtos/novo" element={<CadastroProduto />} />
           <Route path="pdv" element={<Pdv />} />
